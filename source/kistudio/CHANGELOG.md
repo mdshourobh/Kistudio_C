@@ -4,6 +4,27 @@ The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux 
 the packages and the installers take it from there. Every delivered change raises it:
 the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
 
+## 0.4.1
+
+All:
+- Design panel: By Sheet names the schematic sheets also on a board that has not been
+  updated from the schematic yet (its footprints have no sheet names): the names are read
+  from the project's schematic files through the footprints' schematic paths. Footprints
+  that are on the board only are grouped as such.
+- Design panel: choosing items opens the Inspector when it is hidden, since that is where
+  they are edited.
+
+## 0.4.0
+
+All:
+- **Design panel** in the PCB editor's left column: components by sheet, as a bill of
+  materials or by reference prefix; footprint references and values; nets by net class;
+  tracks by layer and width; vias; zones; text; graphics; other items. Choosing entries
+  (several with Ctrl or Shift, or a whole group) selects them on the board for editing
+  together in the Inspector; double-click zooms to them; the context menu selects their
+  references, values or pads and opens KiCad's bulk-edit dialogs. Shown and hidden with
+  the Design Panel button (Home, View).
+
 ## 0.3.0
 
 All:

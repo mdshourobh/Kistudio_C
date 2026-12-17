@@ -96,6 +96,7 @@ target_link_libraries( kistudio_shell
 # PCB editor: the shell plus the layer tabs, which need pcbnew headers.
 set( KISTUDIO_PCB_SRCS
     ${CMAKE_CURRENT_SOURCE_DIR}/shell/kistudio_shell_pcb.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/pcb/kistudio_design_browser.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/pcb/kistudio_layer_tabs.cpp
     )
 

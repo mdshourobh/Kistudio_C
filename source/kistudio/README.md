@@ -27,6 +27,7 @@ Baseline: KiCad `10.0.8` (branch `kistudio/10.0`).
 | `shell/kistudio_shell_pcb.*` | Shell of the PCB editor |
 | `shell/kistudio_shell_sch.*` | Shell of the schematic editor, and showing the sheet kept in a file |
 | `pcb/kistudio_layer_tabs.*` | Layer tabs under the PCB canvas: active layer, visibility, single-layer mode |
+| `pcb/kistudio_design_browser.*` | Design panel of the PCB editor: components by sheet or as a bill of materials, nets, tracks, text and the rest, to select and edit together |
 | `scripts/kistudio` | Launcher for Linux: picks the light or dark look from the desktop and starts `kicad` |
 | `packaging/deb/` | Makes the Debian package of an installed tree |
 | `packaging/windows/` | Builds KiStudio on Windows and makes its installer; the command shims |
@@ -422,6 +423,46 @@ shortcuts from the drawing, before the frame sees the key, so the shell asks the
 for that one key first (`onCanvasCharHook`, which looks the shortcut up in KiCad's action
 each time); the ribbon's buttons for the action are given to the shell with
 `RIBBON::SetActionOverride`. No hook in KiCad's sources was added for it.
+
+## Design panel (PCB editor)
+
+The PCB editor's left column has a **Design** panel under the Projects pane
+(`pcb/kistudio_design_browser.cpp`): everything on the board that can be edited, in the
+groups a designer thinks in, for choosing many items at once and editing them together.
+
+- **Components**, grouped **By Sheet** (the schematic sheet each footprint comes from), as
+  a **Bill of Materials** (one entry per value and footprint, with the quantity and the
+  references in it) or **By Reference** prefix (R, C, U ...). DNP footprints and those not
+  in the BOM are marked. The board keeps each footprint's sheet name once it has been
+  updated from the schematic; before that, the sheets on the footprint's schematic path
+  are named from the project's schematic files (their `(sheet ...)` blocks), and
+  footprints that are on the board only are a group of their own;
+- **Footprint Text**: the references and the values of the footprints, by sheet, for
+  changing the size, thickness or visibility of all of them at once;
+- **Nets**, by net class, with their pads and tracks; **Tracks** by layer and width;
+  **Vias** by diameter and drill;
+- **Zones** (copper zones and rule areas), **Text** by layer, **Graphics** by layer and
+  kind, and **Other** items (dimensions, tables, images, barcodes, groups, tuning
+  patterns ...).
+
+Choosing entries selects those items on the board; Ctrl and Shift choose several, and a
+group stands for everything in it. KiCad's own Inspector then edits all of them together
+(the properties they share); it is opened, with KiCad's own command, when it is hidden.
+A net stands for its tracks and vias, or for its pads while
+it is not routed. A double-click zooms to the items. The context menu also selects the
+references, values or pads of what is chosen, and opens KiCad's bulk-edit dialogs on it
+(Properties, Edit Text & Graphic Properties, Edit Track & Via Properties, Change
+Footprints, Update Footprints from Library). The filter box keeps the entries whose name
+contains its text.
+
+How it is done: the tree is a model of the board built again from KiCad's board shortly
+after any change (the panel is a `BOARD_LISTENER`, and follows a new board when KiCad
+replaces it), only while it is on screen, keeping what was open, chosen and scrolled to.
+Entries hold the KIIDs of their items, never pointers, and are resolved through
+`BOARD::ResolveItem` when chosen; the selection is made with KiCad's `selectionClear` and
+`selectItems` actions, so the Inspector, the selection filter and undo behave as for a
+selection made on the canvas. The **Design Panel** button of the Home page (View) shows and
+hides the panel.
 
 ## Layer tabs, Inspector and side panels
 

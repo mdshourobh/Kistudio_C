@@ -17,6 +17,7 @@
 
 #include "shell/kistudio_shell_pcb.h"
 
+#include "pcb/kistudio_design_browser.h"
 #include "pcb/kistudio_layer_tabs.h"
 #include "shell/kistudio_workspace.h"
 
@@ -26,6 +27,7 @@
 #include <3d_canvas/board_adapter.h>
 #include <3d_canvas/eda_3d_canvas.h>
 #include <3d_viewer/eda_3d_viewer_frame.h>
+#include <bitmaps.h>
 #include <class_draw_panel_gal.h>
 #include <eda_base_frame.h>
 #include <eda_draw_frame.h>
@@ -382,6 +384,50 @@ void KISTUDIO::AttachPcbEditor( PCB_EDIT_FRAME* aFrame, wxAuiManager& aAuiManage
               _( "Footprint Association (.cmp)" ) } } },
     };
     options.pages.push_back( fabrication );
+
+    // The Design panel: everything on the board, by sheet, as a bill of materials, by net,
+    // layer and kind, for choosing items to edit together.  It shares the left column with
+    // the Projects pane (the column's layer, 9, is the workspace's PROJECTS_LAYER).
+    DESIGN_BROWSER* design = new DESIGN_BROWSER( aFrame );
+
+    aAuiManager.AddPane( design, EDA_PANE().Palette().Name( DESIGN_PANE_NAME )
+                                         .Caption( _( "Design" ) )
+                                         .Left().Layer( 9 ).Row( 0 ).Position( 1 )
+                                         .MinSize( aFrame->FromDIP( wxSize( 160, 120 ) ) )
+                                         .BestSize( aFrame->FromDIP( wxSize( 260, 500 ) ) )
+                                         .FloatingSize( aFrame->FromDIP( wxSize( 300, 600 ) ) )
+                                         .CloseButton( true )
+                                         .DestroyOnClose( false ) );
+
+    RIBBON_CUSTOM_BUTTON designButton;
+    designButton.group = _( "View" );
+    designButton.label = _( "Design Panel" );
+    designButton.help = _( "Show or hide the Design panel: components by sheet or as a bill of "
+                           "materials, nets, tracks, text and graphics, to select and edit "
+                           "together" );
+    designButton.icon = BITMAPS::list_nets;
+    designButton.afterAction = "common.Control.show3DViewer";
+    designButton.isChecked = [aFrame]()
+                             {
+                                 wxAuiManager* manager = wxAuiManager::GetManager( aFrame );
+                                 return manager && manager->GetPane( DESIGN_PANE_NAME ).IsShown();
+                             };
+    designButton.onClick = [aFrame]()
+                           {
+                               wxAuiManager* manager = wxAuiManager::GetManager( aFrame );
+
+                               if( !manager )
+                                   return;
+
+                               wxAuiPaneInfo& pane = manager->GetPane( DESIGN_PANE_NAME );
+
+                               if( pane.IsOk() )
+                               {
+                                   pane.Show( !pane.IsShown() );
+                                   manager->Update();
+                               }
+                           };
+    options.customButtons.push_back( std::move( designButton ) );
 
     // Layer tabs directly under the canvas (layer 0 keeps them between the side panes).
     LAYER_TABS* layerTabs = new LAYER_TABS( aFrame );
