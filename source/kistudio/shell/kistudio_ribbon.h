@@ -75,7 +75,8 @@ struct RIBBON_PAGE
 
 
 /**
- * A Home page toggle button that belongs to the shell and not to a KiCad action.
+ * A Home page button that belongs to the shell and not to a KiCad action.  It is a toggle
+ * button when isChecked is given, an ordinary one otherwise.
  */
 struct RIBBON_CUSTOM_BUTTON
 {
@@ -85,6 +86,12 @@ struct RIBBON_CUSTOM_BUTTON
     BITMAPS               icon;
     std::function<bool()> isChecked;
     std::function<void()> onClick;
+
+    /// Optional: the registry name of an action of the Home page that the button follows,
+    /// in that action's group ("kicad.Control.openProject").  Empty, or when the page does
+    /// not have that action, the button is in a group of its own named \a group, at the
+    /// start of the page.
+    std::string           afterAction;
 };
 
 
@@ -203,6 +210,8 @@ private:
     void indexActions();
     void buildHomePage();
     void buildActionGroups( wxRibbonPage* aPage, const std::vector<RIBBON_HOME_GROUP>& aGroups );
+    void addCustomButton( wxRibbonPage* aPage, wxRibbonButtonBar* aBar, size_t aIndex );
+    bool homeHasAction( const std::string& aActionName ) const;
     void buildMenuPage( const wxString& aTitle, wxMenu* aMenu );
 
     wxRibbonButtonBar* newGroup( wxRibbonPage* aPage, const wxString& aLabel );

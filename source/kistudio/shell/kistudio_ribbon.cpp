@@ -1164,27 +1164,61 @@ void RIBBON::buildHomePage()
 
     wxRibbonPage* page = new wxRibbonPage( this, wxID_ANY, _( "Home" ) );
 
-    // Shell-owned buttons, grouped by the group name they ask for.
+    // Shell-owned buttons, grouped by the group name they ask for.  One that follows an
+    // action of the page is placed with that action instead (buildActionGroups).
     std::map<wxString, wxRibbonButtonBar*> customBars;
 
     for( size_t index = 0; index < m_customButtons.size(); ++index )
     {
         const RIBBON_CUSTOM_BUTTON& custom = m_customButtons[index];
-        wxRibbonButtonBar*&         bar = customBars[custom.group];
+
+        if( !custom.afterAction.empty() && homeHasAction( custom.afterAction ) )
+            continue;
+
+        wxRibbonButtonBar*& bar = customBars[custom.group];
 
         if( !bar )
             bar = newGroup( page, custom.group );
 
-        ENTRY& entry = addEntry( page, bar );
-        entry.source = SOURCE::CUSTOM;
-        entry.customIndex = index;
-        entry.checkable = static_cast<bool>( custom.isChecked );
-
-        bar->AddButton( entry.buttonId, custom.label, iconFor( custom.icon ), custom.help,
-                        entry.checkable ? wxRIBBON_BUTTON_TOGGLE : wxRIBBON_BUTTON_NORMAL );
+        addCustomButton( page, bar, index );
     }
 
     buildActionGroups( page, m_homeGroups );
+}
+
+
+void RIBBON::addCustomButton( wxRibbonPage* aPage, wxRibbonButtonBar* aBar, size_t aIndex )
+{
+    const RIBBON_CUSTOM_BUTTON& custom = m_customButtons[aIndex];
+
+    ENTRY& entry = addEntry( aPage, aBar );
+    entry.source = SOURCE::CUSTOM;
+    entry.customIndex = aIndex;
+    entry.checkable = static_cast<bool>( custom.isChecked );
+
+    aBar->AddButton( entry.buttonId, custom.label, iconFor( custom.icon ), custom.help,
+                     entry.checkable ? wxRIBBON_BUTTON_TOGGLE : wxRIBBON_BUTTON_NORMAL );
+}
+
+
+bool RIBBON::homeHasAction( const std::string& aActionName ) const
+{
+    TOOL_MANAGER*   toolManager = m_frame->GetToolManager();
+    ACTION_MANAGER* actionManager = toolManager ? toolManager->GetActionManager() : nullptr;
+
+    if( !actionManager || !actionManager->FindAction( aActionName ) )
+        return false;
+
+    for( const RIBBON_HOME_GROUP& group : m_homeGroups )
+    {
+        if( std::find( group.actionNames.begin(), group.actionNames.end(), aActionName )
+            != group.actionNames.end() )
+        {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 
@@ -1192,6 +1226,9 @@ void RIBBON::buildActionGroups( wxRibbonPage* aPage, const std::vector<RIBBON_HO
 {
     TOOL_MANAGER*   toolManager = m_frame->GetToolManager();
     ACTION_MANAGER* actionManager = toolManager ? toolManager->GetActionManager() : nullptr;
+
+    // The shell's own buttons that follow an action go with it on the Home page only.
+    const bool home = &aGroups == &m_homeGroups;
 
     // Action-backed buttons, looked up by registry name.
     for( const RIBBON_HOME_GROUP& group : aGroups )
@@ -1234,6 +1271,12 @@ void RIBBON::buildActionGroups( wxRibbonPage* aPage, const std::vector<RIBBON_HO
             bar->AddButton( entry.buttonId, labelWithHotkey( label, hotkeyName( action ) ),
                             iconFor( action, nullptr ), help,
                             entry.checkable ? wxRIBBON_BUTTON_TOGGLE : wxRIBBON_BUTTON_NORMAL );
+
+            for( size_t index = 0; home && index < m_customButtons.size(); ++index )
+            {
+                if( m_customButtons[index].afterAction == actionName )
+                    addCustomButton( aPage, bar, index );
+            }
         }
     }
 }

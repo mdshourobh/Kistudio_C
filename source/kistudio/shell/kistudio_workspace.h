@@ -97,8 +97,12 @@ bool ShellEnabled();
  * (KiCad itself accepts a project file only).  That is the project of the same name next
  * to the file, or, for a sheet with a name of its own, the one project in its folder.
  * Other files, and files without a project, are left as they are.
+ *
+ * Returns false for a schematic or a board whose project is not found: it is not to be
+ * loaded as a project.  The workspace opens it once it is up, as Open File does, which
+ * offers to make a project for it or to open it in a window of its own.
  */
-void ProjectOfArgument( wxFileName& aFile );
+bool ProjectOfArgument( wxFileName& aFile );
 
 /**
  * Add the shell to a frame whose own AUI layout is finished: the ribbon, the Projects pane,

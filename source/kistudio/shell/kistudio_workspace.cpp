@@ -66,6 +66,7 @@
 #include <wx/display.h>
 #include <wx/evtloop.h>
 #include <wx/ffile.h>
+#include <wx/filedlg.h>
 #include <wx/filefn.h>
 #include <wx/filename.h>
 #include <wx/filesys.h>
@@ -75,6 +76,7 @@
 #include <wx/imaglist.h>
 #include <wx/longlong.h>
 #include <wx/menu.h>
+#include <wx/msgdlg.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/statusbr.h>
@@ -141,6 +143,10 @@ const wxString CLOSE_CONFIRMED_VARIABLE = wxS( "KISTUDIO_CLOSE_CONFIRMED" );
 // The full path of a file that a tool is to show when it is next asked for (a Gerber file,
 // a drawing sheet), left by the Projects pane for OpenTool.
 const wxString PENDING_TOOL_FILE_VARIABLE = wxS( "KISTUDIO_PENDING_TOOL_FILE" );
+
+// The full path of a schematic or a board without a project that the program was started
+// with, left by ProjectOfArgument for the project manager to open once it is up.
+const wxString PENDING_FILE_VARIABLE = wxS( "KISTUDIO_PENDING_FILE" );
 const wxString UNDOCKED_VARIABLE_PREFIX = wxS( "KISTUDIO_UNDOCKED_" );
 
 // The single workspace window and the area inside it that holds the documents.
@@ -3491,6 +3497,323 @@ bool isGerberFile( const wxString& aPath )
 }
 
 
+// --- Open File (project manager's Home page) ---------------------------------------------
+
+/// Run an action of the project manager that is given a file: KiCad's own way of loading a
+/// project or of starting a tool with a file.  False when the action is not there.
+bool runWithFile( EDA_BASE_FRAME* aManager, const char* aActionName, const wxString& aPath )
+{
+    TOOL_MANAGER*      toolManager = aManager ? aManager->GetToolManager() : nullptr;
+    ACTION_MANAGER*    actions = toolManager ? toolManager->GetActionManager() : nullptr;
+    const TOOL_ACTION* action = actions ? actions->FindAction( aActionName ) : nullptr;
+
+    if( !action )
+        return false;
+
+    // The action reads the name while it runs, and RunAction runs it now.
+    wxString path = aPath;
+
+    toolManager->RunAction( *action, &path );
+    return true;
+}
+
+
+bool sameFile( const wxString& aFirst, const wxString& aSecond )
+{
+    return !aFirst.IsEmpty() && !aSecond.IsEmpty()
+           && wxFileName( aFirst ).SameAs( wxFileName( aSecond ) );
+}
+
+
+/// Is the file in the folder, or in a folder below it?
+bool isInFolder( const wxFileName& aFile, const wxString& aFolder )
+{
+    if( aFolder.IsEmpty() )
+        return false;
+
+    wxString folder = wxFileName::DirName( aFolder ).GetPath( wxPATH_GET_SEPARATOR );
+    wxString path = aFile.GetPath( wxPATH_GET_SEPARATOR );
+
+#ifdef __WXMSW__
+    folder.MakeLower();
+    path.MakeLower();
+#endif
+
+    return path.StartsWith( folder );
+}
+
+
+/// The project next to a schematic or a board: the one of the same name, or else the one
+/// project in its folder.  False when there is no such project.
+bool projectNextTo( const wxFileName& aFile, wxFileName& aProject )
+{
+    wxFileName project( aFile );
+
+    project.MakeAbsolute();
+    project.SetExt( wxS( "kicad_pro" ) );
+
+    if( project.FileExists() )
+    {
+        aProject = project;
+        return true;
+    }
+
+    wxArrayString projects;
+
+    wxDir::GetAllFiles( project.GetPath(), &projects, wxS( "*.kicad_pro" ), wxDIR_FILES );
+
+    if( projects.size() != 1 )
+        return false;
+
+    aProject = wxFileName( projects[0] );
+    return true;
+}
+
+
+/// The project a schematic or a board belongs to: the project of the same name next to it;
+/// else the open project when the file is in its folder or below (a sheet with a name of
+/// its own; a folder can hold several projects); else the one project in its folder.  A
+/// file whose project is not found keeps its own extension.
+wxFileName projectOfFile( EDA_BASE_FRAME* aManager, const wxFileName& aFile )
+{
+    wxFileName project( aFile );
+    project.SetExt( wxS( "kicad_pro" ) );
+
+    if( project.FileExists() )
+        return project;
+
+    const wxFileName openProject( aManager->Prj().GetProjectFullName() );
+
+    if( openProject.FileExists() && isInFolder( aFile, openProject.GetPath() ) )
+        return openProject;
+
+    if( projectNextTo( aFile, project ) )
+        return project;
+
+    return aFile;
+}
+
+
+/// A schematic or a board that belongs to no project.  The workspace shows one only as a
+/// document of its project, so the user is offered a project next to it, named after it,
+/// or the file in an editor window of its own as KiCad opens it.  Returns the new project
+/// file, or an invalid name; aSeparate tells whether the user chose the separate window.
+wxFileName offerProject( wxWindow* aParent, const wxFileName& aFile, bool& aSeparate )
+{
+    wxFileName project( aFile );
+    project.SetExt( wxS( "kicad_pro" ) );
+    aSeparate = false;
+
+    wxMessageDialog question( aParent,
+                              wxString::Format( _( "'%s' does not belong to a KiCad project." ),
+                                                aFile.GetFullName() ),
+                              _( "Open File" ), wxYES_NO | wxCANCEL | wxICON_QUESTION );
+
+    question.SetExtendedMessage( wxString::Format(
+            _( "KiStudio shows a schematic or a board as a tab of its project. It can create "
+               "the project '%s' next to the file, or open the file in a separate editor "
+               "window, as KiCad does." ),
+            project.GetFullName() ) );
+
+    question.SetYesNoCancelLabels( _( "Create Project" ), _( "Separate Window" ), _( "Cancel" ) );
+
+    switch( question.ShowModal() )
+    {
+    case wxID_YES:
+        break;
+
+    case wxID_NO:
+        aSeparate = true;
+        return wxFileName();
+
+    default:
+        return wxFileName();
+    }
+
+    if( !project.IsDirWritable() )
+    {
+        DisplayErrorMessage( aParent, wxString::Format( _( "The folder '%s' cannot be written to." ),
+                                                        project.GetPath() ) );
+        return wxFileName();
+    }
+
+    // What KiCad writes itself when it has no project template: an empty project, which
+    // takes KiCad's defaults and is completed when the project is saved.
+    wxFFile file( project.GetFullPath(), wxS( "wb" ) );
+
+    if( !file.IsOpened() || !file.Write( wxS( "{\n}\n" ) ) || !file.Close() )
+    {
+        DisplayErrorMessage( aParent, wxString::Format( _( "The project '%s' could not be created." ),
+                                                        project.GetFullPath() ) );
+        return wxFileName();
+    }
+
+    return project;
+}
+
+
+/// Open a file in the workspace, as a tab: a project is loaded; a schematic or a board is
+/// shown in its project, which is loaded first when another one is open; a drawing sheet
+/// or a Gerber, drill or job file goes to its tool.  A board that is not its project's own
+/// board opens in a separate editor window, as KiCad does: a project has one board.
+void openFileInWorkspace( EDA_BASE_FRAME* aManager, const wxString& aPath )
+{
+    wxFileName file( aPath );
+    file.MakeAbsolute();
+
+    const wxString path = file.GetFullPath();
+    const wxString extension = file.GetExt().Lower();
+
+    if( extension == wxS( "kicad_pro" ) || extension == wxS( "pro" ) )
+    {
+        runWithFile( aManager, "kicad.Control.loadProject", path );
+        return;
+    }
+
+    if( extension == wxS( "kicad_wks" ) )
+    {
+        runWithFile( aManager, "kicad.Control.editDrawingSheet", path );
+        return;
+    }
+
+    if( isGerberFile( path ) )
+    {
+        runWithFile( aManager, "kicad.Control.viewGerbers", path );
+        return;
+    }
+
+    const bool board = extension == wxS( "kicad_pcb" );
+
+    if( !board && extension != wxS( "kicad_sch" ) )
+    {
+        DisplayErrorMessage( aManager, wxString::Format( _( "KiStudio cannot open '%s'." ),
+                                                         file.GetFullName() ) );
+        return;
+    }
+
+    const char* separateWindow = board ? "kicad.Control.editOtherPCB"
+                                       : "kicad.Control.editOtherSch";
+    wxFileName  project = projectOfFile( aManager, file );
+
+    if( project.GetExt() != wxS( "kicad_pro" ) )
+    {
+        bool separate = false;
+
+        project = offerProject( aManager, file, separate );
+
+        if( separate )
+            runWithFile( aManager, separateWindow, path );
+
+        if( !project.IsOk() )
+            return;
+    }
+
+    // Another project: KiCad closes the open one first, and asks about unsaved changes.
+    // The file is shown only when its project is the one that is open afterwards.
+    if( !sameFile( aManager->Prj().GetProjectFullName(), project.GetFullPath() ) )
+    {
+        runWithFile( aManager, "kicad.Control.loadProject", project.GetFullPath() );
+
+        if( !sameFile( aManager->Prj().GetProjectFullName(), project.GetFullPath() ) )
+            return;
+    }
+
+    if( board )
+    {
+        wxFileName projectBoard( project );
+        projectBoard.SetExt( wxS( "kicad_pcb" ) );
+
+        if( !projectBoard.SameAs( file ) )
+        {
+            runWithFile( aManager, separateWindow, path );
+            return;
+        }
+    }
+
+    // Once the project manager is done with the project it has just loaded (it opens its
+    // board, and the documents that were open in it).
+    aManager->CallAfter(
+            [aManager, board, path]()
+            {
+                // The schematic editor picks the sheet up, also when it has to be opened first.
+                if( !board )
+                    wxSetEnv( PENDING_SHEET_VARIABLE, path );
+
+                activateDocument( aManager, board ? DOCUMENT::PCB : DOCUMENT::SCHEMATIC );
+            } );
+}
+
+
+/// The Open File button: any file KiStudio can show, chosen in one dialog.
+void chooseFileToOpen( EDA_BASE_FRAME* aManager )
+{
+    // Start in the folder of the open project.
+    wxString folder;
+
+    if( !aManager->Prj().GetProjectFullName().IsEmpty() )
+        folder = aManager->Prj().GetProjectPath();
+
+    const wxString wildcard =
+            _( "KiCad files" ) + wxS( " (*.kicad_pro;*.kicad_sch;*.kicad_pcb;*.kicad_wks)"
+                                      "|*.kicad_pro;*.kicad_sch;*.kicad_pcb;*.kicad_wks" )
+            + wxS( "|" ) + _( "Schematics" ) + wxS( " (*.kicad_sch)|*.kicad_sch" )
+            + wxS( "|" ) + _( "Boards" ) + wxS( " (*.kicad_pcb)|*.kicad_pcb" )
+            + wxS( "|" ) + _( "Projects" ) + wxS( " (*.kicad_pro)|*.kicad_pro" )
+            + wxS( "|" ) + _( "Drawing sheets" ) + wxS( " (*.kicad_wks)|*.kicad_wks" )
+            + wxS( "|" ) + _( "Gerber, drill and job files" )
+            + wxS( " (*.gbr;*.gbrjob;*.drl;*.nc;*.xnc;*.g??)|*.gbr;*.gbrjob;*.drl;*.nc;*.xnc;*.g??" )
+            + wxS( "|" ) + _( "All files" ) + wxS( " (*.*)|*.*" );
+
+    wxFileDialog dialog( aManager, _( "Open File" ), folder, wxEmptyString, wildcard,
+                         wxFD_OPEN | wxFD_FILE_MUST_EXIST );
+
+    if( dialog.ShowModal() != wxID_OK )
+        return;
+
+    openFileInWorkspace( aManager, dialog.GetPath() );
+}
+
+
+/// Opens the schematic or board without a project that the program was started with
+/// (ProjectOfArgument).  The project manager's frame exists before KiCad reads its command
+/// line, and KiCad then loads the last project and yields while it does; so the file is
+/// looked for once the main loop runs, and a moment later, when the workspace has settled.
+class PENDING_FILE_OPENER : public wxTimer
+{
+public:
+    explicit PENDING_FILE_OPENER( EDA_BASE_FRAME* aManager ) :
+            m_manager( aManager )
+    {
+        Start( TICK_MS );
+    }
+
+    void Notify() override
+    {
+        if( !wxTheApp || !wxTheApp->IsMainLoopRunning() || ++m_runningTicks < SETTLE_TICKS )
+            return;
+
+        Stop();
+
+        wxString file;
+
+        if( m_manager && wxGetEnv( PENDING_FILE_VARIABLE, &file ) && !file.IsEmpty() )
+        {
+            wxUnsetEnv( PENDING_FILE_VARIABLE );
+            openFileInWorkspace( m_manager, file );
+        }
+
+        delete this;
+    }
+
+private:
+    static const int TICK_MS = 250;
+    static const int SETTLE_TICKS = 4;
+
+    wxWeakRef<EDA_BASE_FRAME> m_manager;
+    int                       m_runningTicks = 0;
+};
+
+
 bool browserHides( const wxString& aName )
 {
     return aName.StartsWith( wxS( "." ) ) || aName.StartsWith( wxS( "~" ) )
@@ -4287,34 +4610,29 @@ bool KISTUDIO::ShellEnabled()
 }
 
 
-void KISTUDIO::ProjectOfArgument( wxFileName& aFile )
+bool KISTUDIO::ProjectOfArgument( wxFileName& aFile )
 {
     if( !ShellEnabled() )
-        return;
+        return true;
 
     const wxString extension = aFile.GetExt().Lower();
 
     if( extension != wxS( "kicad_sch" ) && extension != wxS( "kicad_pcb" ) )
-        return;
+        return true;
 
-    wxFileName project( aFile );
+    wxFileName project;
 
-    project.MakeAbsolute();
-    project.SetExt( wxS( "kicad_pro" ) );
-
-    if( !project.FileExists() )
+    if( !projectNextTo( aFile, project ) )
     {
-        wxArrayString projects;
-
-        wxDir::GetAllFiles( project.GetPath(), &projects, wxS( "*.kicad_pro" ), wxDIR_FILES );
-
-        if( projects.size() != 1 )
-            return;
-
-        project = wxFileName( projects[0] );
+        // Opened once the workspace is up (AttachProjectManager), as Open File does.
+        wxFileName file( aFile );
+        file.MakeAbsolute();
+        wxSetEnv( PENDING_FILE_VARIABLE, file.GetFullPath() );
+        return false;
     }
 
     aFile = project;
+    return true;
 }
 
 
@@ -4637,10 +4955,30 @@ void KISTUDIO::AttachProjectManager( EDA_BASE_FRAME* aFrame, wxAuiManager& aAuiM
             "common.SuiteControl.openPreferences" } },
     };
 
+    // KiCad opens projects only; this opens a schematic, a board, a drawing sheet or a
+    // Gerber file too, each as a tab (openFileInWorkspace).
+    RIBBON_CUSTOM_BUTTON openFile;
+    openFile.group = _( "Project" );
+    openFile.label = _( "Open File" );
+    openFile.help = _( "Open a schematic, board, project, drawing sheet or Gerber file in the "
+                       "workspace" );
+    openFile.icon = BITMAPS::directory_open;
+    openFile.onClick = [aFrame]()
+                       {
+                           chooseFileToOpen( aFrame );
+                       };
+    openFile.afterAction = "kicad.Control.openProject";
+    options.customButtons.push_back( std::move( openFile ) );
+
     AttachShell( aFrame, aAuiManager, options );
 
     if( ShellEnabled() && EMBED::Available() )
         hostPluginManager();
+
+    // Started with a schematic or a board that has no project (ProjectOfArgument): opened
+    // once the program is up.  KiCad reads its command line after creating this frame.
+    if( ShellEnabled() )
+        new PENDING_FILE_OPENER( aFrame );
 }
 
 

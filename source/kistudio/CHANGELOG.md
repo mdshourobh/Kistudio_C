@@ -4,6 +4,24 @@ The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux 
 the packages and the installers take it from there. Every delivered change raises it:
 the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
 
+## 0.3.0
+
+All:
+- **Open File** on the Home page of the Project tab, next to Open Project: opens a
+  schematic, a board, a project, a drawing sheet or a Gerber, drill or job file as a tab.
+  A schematic or a board is shown in its project, which is loaded first when another one
+  is open. For one that belongs to no project, KiStudio offers to create the project next
+  to it, or opens it in a separate editor window as KiCad does.
+- A sheet of the open project with a name of its own opens in that project, also when its
+  folder holds several projects.
+- A schematic or a board without a project, opened from the file browser ("Open with",
+  double-click) or as `kicad <file>`, no longer stops at "does not appear to be a KiCad
+  project file": KiStudio starts and offers to create its project, as Open File does.
+
+Windows:
+- "Open with" in Explorer lists KiStudio as "KiStudio", apart from an installed KiCad's
+  programs (it was "KiCad EDA", told apart only by its icon).
+
 ## 0.2.1
 
 Windows:

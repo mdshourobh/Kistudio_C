@@ -86,6 +86,44 @@ Double-clicking an entry opens it. Every entry also has a context menu (right-cl
   `\\wsl.localhost\…` path. The 3D view's location is that of the board it shows;
 - **Copy Full Path** puts the path on the clipboard.
 
+### Opening files
+
+KiCad's project manager opens projects only. The Home page of the Project tab has an
+**Open File** button next to Open Project (`chooseFileToOpen` and `openFileInWorkspace` in
+`shell/kistudio_workspace.cpp`) that opens any file the workspace can show, as a tab:
+
+- a project (`.kicad_pro`) is loaded, as with Open Project;
+- a schematic (`.kicad_sch`) or a board (`.kicad_pcb`) is shown in its project: the project
+  of the same name next to it; else the open project, when the file is in its folder or in
+  a folder below it (a sheet with a name of its own, in a folder that may hold several
+  projects); else the one project in its folder (as on the command line).
+  When another project is open, that project is loaded first; KiCad asks about unsaved
+  changes as usual, and nothing more happens when the user keeps the open project. A
+  schematic file shows its sheet, as from the Projects pane;
+- a schematic or a board that belongs to no project: the user is asked whether to
+  **Create Project** next to it, named after it (an empty project file, which is what KiCad
+  writes itself when it has no template), or to open it in a **Separate Window**, the
+  stock KiCad editor program, as KiCad opens such files;
+- a board that is not its project's own board (a project has one) opens in a separate
+  window too;
+- a drawing sheet (`.kicad_wks`) or a Gerber, drill or job file goes to the drawing sheet
+  editor or the Gerber viewer tab, as from the Projects pane.
+
+Everything is done by KiCad's own actions (`kicad.Control.loadProject`,
+`editOtherSch`, `editOtherPCB`, `viewGerbers`, `editDrawingSheet`), which take the file as
+their parameter. Symbol and footprint libraries are not opened this way: KiCad edits them
+through its library tables (Manage Symbol Libraries, Manage Footprint Libraries).
+
+The same happens to a schematic or a board that KiStudio is started with (a double-click or
+"Open with" in the file browser, or `kicad <file>`) and whose project is not found next to
+it: instead of KiCad's "does not appear to be a KiCad project file", the workspace starts
+and then opens the file as Open File does, asking whether to create a project for it
+(`ProjectOfArgument` leaves the file in `KISTUDIO_PENDING_FILE`; `AttachProjectManager`
+opens it once the program is up).
+
+A shell button of a Home page can follow one of the page's actions in that action's group
+(`RIBBON_CUSTOM_BUTTON::afterAction`); that is how Open File sits next to Open Project.
+
 ### Detaching, attaching and closing
 
 Every tab but Project carries two buttons, also available from the tab's context menu:
@@ -573,7 +611,8 @@ vcpkg and through it KiCad's dependencies, KiCad's sources and libraries). The p
 - `kistudio.iss` is the installer (Inno Setup): for one user without administrator
   rights or for all users; the program and KiCad's libraries; optionally the PATH, the
   file types (`.kicad_pro`, `.kicad_sch`, `.kicad_pcb` open the workspace with their
-  project) and a link (a junction, nothing is copied) to the 3D models of an installed
+  project; "Open with" lists them as "KiStudio", through `FriendlyAppName`, apart from an
+  installed KiCad's programs) and a link (a junction, nothing is copied) to the 3D models of an installed
   KiCad of the same series. The uninstaller removes the link itself and never what it
   leads to.
 
@@ -620,7 +659,7 @@ in it, purging the package removes the empty directory too.
 - Documents are opened and closed by KiCad's own actions and frames.
 
 Changes to upstream files are limited to fifteen hooks, each one `#include` and one
-call inside `#ifdef KISTUDIO_UI` (124 added lines in all):
+call inside `#ifdef KISTUDIO_UI` (128 added lines in all):
 
 1. `CMakeLists.txt`: the `KISTUDIO_UI` option and `add_subdirectory( kistudio )`.
 2. `pcbnew/pcb_edit_frame.cpp`: one include and one call to `KISTUDIO::AttachPcbEditor`.
@@ -639,7 +678,9 @@ call inside `#ifdef KISTUDIO_UI` (124 added lines in all):
     the project manager reads its command line: a schematic or a board given there
     stands for its project (KiCad accepts a project file only), so that a double-click
     on either one, or a program that starts `kicad` with one, opens the workspace with
-    that project. Started with a schematic, the workspace shows the schematic.
+    that project. Started with a schematic, the workspace shows the schematic. When the
+    file has no project the call returns false and the `else` it ends in skips KiCad's
+    "not a project file" error: the workspace opens the file itself once it is up.
 
 Configure with `-DKISTUDIO_UI=OFF` for a stock build.
 

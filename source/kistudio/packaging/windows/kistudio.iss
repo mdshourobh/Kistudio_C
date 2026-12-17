@@ -93,21 +93,26 @@ Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\kicad-cl
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\pcbnew.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\bin\pcbnew.exe"; Flags: uninsdeletekey; Tasks: commands
 Root: HKA; Subkey: "Software\Microsoft\Windows\CurrentVersion\App Paths\eeschema.exe"; ValueType: string; ValueName: ""; ValueData: "{app}\bin\eeschema.exe"; Flags: uninsdeletekey; Tasks: commands
 
-; File types.  All three open the workspace with the file's project.
+; File types.  All three open the workspace with the file's project.  FriendlyAppName is the
+; name Explorer shows for KiStudio in "Open with"; without it Explorer takes the program's
+; own description ("KiCad EDA"), the same as an installed KiCad's.
 Root: HKA; Subkey: "Software\Classes\KiStudio.Project"; ValueType: string; ValueName: ""; ValueData: "KiCad project"; Flags: uninsdeletekey; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\KiStudio.Project\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\share\kistudio\kistudio.ico"; Tasks: associate
+Root: HKA; Subkey: "Software\Classes\KiStudio.Project\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "KiStudio"; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\KiStudio.Project\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\kicad.exe"" ""%1"""; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\.kicad_pro"; ValueType: string; ValueName: ""; ValueData: "KiStudio.Project"; Flags: uninsdeletevalue; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\.kicad_pro\OpenWithProgids"; ValueType: string; ValueName: "KiStudio.Project"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associate
 
 Root: HKA; Subkey: "Software\Classes\KiStudio.Schematic"; ValueType: string; ValueName: ""; ValueData: "KiCad schematic"; Flags: uninsdeletekey; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\KiStudio.Schematic\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\share\kistudio\kistudio.ico"; Tasks: associate
+Root: HKA; Subkey: "Software\Classes\KiStudio.Schematic\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "KiStudio"; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\KiStudio.Schematic\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\kicad.exe"" ""%1"""; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\.kicad_sch"; ValueType: string; ValueName: ""; ValueData: "KiStudio.Schematic"; Flags: uninsdeletevalue; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\.kicad_sch\OpenWithProgids"; ValueType: string; ValueName: "KiStudio.Schematic"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associate
 
 Root: HKA; Subkey: "Software\Classes\KiStudio.Board"; ValueType: string; ValueName: ""; ValueData: "KiCad board"; Flags: uninsdeletekey; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\KiStudio.Board\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\share\kistudio\kistudio.ico"; Tasks: associate
+Root: HKA; Subkey: "Software\Classes\KiStudio.Board\shell\open"; ValueType: string; ValueName: "FriendlyAppName"; ValueData: "KiStudio"; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\KiStudio.Board\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\kicad.exe"" ""%1"""; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\.kicad_pcb"; ValueType: string; ValueName: ""; ValueData: "KiStudio.Board"; Flags: uninsdeletevalue; Tasks: associate
 Root: HKA; Subkey: "Software\Classes\.kicad_pcb\OpenWithProgids"; ValueType: string; ValueName: "KiStudio.Board"; ValueData: ""; Flags: uninsdeletevalue; Tasks: associate
