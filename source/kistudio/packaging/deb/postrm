@@ -1,0 +1,38 @@
+#!/bin/sh
+# After the files are removed: what postinst added, and nothing that is not ours.
+set -e
+
+prefix=/opt/kistudio
+programs="kistudio kicad kicad-cli eeschema pcbnew gerbview pl_editor pcb_calculator bitmap2component"
+
+case "$1" in
+    remove|purge)
+        for program in $programs; do
+            link=/usr/local/bin/$program
+
+            # Only links that lead into KiStudio; another KiCad's commands stay.
+            if [ -L "$link" ] && [ "$(readlink "$link")" = "$prefix/bin/$program" ]; then
+                rm -f "$link"
+            fi
+        done
+
+        find /usr/local/lib -name kistudio-kicad.pth -delete 2>/dev/null || true
+
+        # Python's caches of pcbnew.py, written after the installation.
+        if [ -d "$prefix" ]; then
+            find "$prefix" -depth -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
+            find "$prefix" -depth -type d -empty -delete 2>/dev/null || true
+        fi
+
+        if [ "$1" = purge ]; then
+            rm -rf "$prefix"
+        fi
+
+        # /opt belongs to no package, so dpkg removes it with this one when nothing else
+        # is in it; put it back.  (After a purge dpkg removes it once more, after this
+        # script; an empty /opt is then gone, as with other packages that live there.)
+        [ -d /opt ] || mkdir -m 755 /opt
+        ;;
+esac
+
+exit 0

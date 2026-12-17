@@ -1,0 +1,31 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: KiCad, with the KiStudio workspace
+Source: https://gitlab.com/kicad/code/kicad (tag @KICAD_VERSION@)
+Comment:
+ This package is KiCad @KICAD_VERSION@ built with the KiStudio workspace: the sources of
+ KiCad at that tag with the KiStudio patch applied (kistudio-kicad-@KICAD_VERSION@.patch,
+ which is distributed together with this package, as is a script that builds it).
+ It is not a package of the KiCad project and is not supported by it.
+
+Files: *
+Copyright: 1992-2026 the KiCad developers (see the AUTHORS.txt of KiCad)
+License: GPL-3+
+
+Files: opt/kistudio/share/kistudio/* opt/kistudio/bin/kistudio
+Copyright: 2026 the KiStudio contributors
+License: GPL-3+
+
+License: GPL-3+
+ This program is free software: you can redistribute it and/or modify it under the terms
+ of the GNU General Public License as published by the Free Software Foundation, either
+ version 3 of the License, or (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT ANY
+ WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+ PARTICULAR PURPOSE.  See the GNU General Public License for more details.
+ .
+ On Debian and Ubuntu systems the complete text of the GNU General Public License
+ version 3 is in /usr/share/common-licenses/GPL-3.
+ .
+ KiCad contains parts under other free licences (MIT, BSD, Boost, Apache 2.0, ISC, CC0,
+ CC-BY-SA 4.0); they are listed in LICENSE.README of KiCad's sources.

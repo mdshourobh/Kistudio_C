@@ -1,0 +1,10 @@
+// KiStudio's icon for the programs of a KiStudio installation on Windows.
+//
+// Windows shows a program's first icon resource (Explorer, the taskbar, Alt+Tab, the
+// pinned button).  Named resources come before numbered ones, so this named icon comes
+// before KiCad's own IDI_APP_KICAD_ICON, which stays in the program unchanged together
+// with KiCad's file icons and version information.
+
+KISTUDIO_APP_ICON ICON "@KISTUDIO_ICON_FILE@"
+
+@KISTUDIO_INCLUDED_RC@

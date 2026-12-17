@@ -1,0 +1,18 @@
+#!/bin/sh
+# Before the files are unpacked.  A KiStudio that was installed from the .tar.xz package
+# (install-kistudio.sh) lives in the same place and is not known to dpkg: it is removed
+# first, so that no file of an older build is left between the new ones.
+set -e
+
+prefix=/opt/kistudio
+
+case "$1" in
+    install|upgrade)
+        if [ -e "$prefix/bin/kicad" ] && ! dpkg-query -S "$prefix/bin/kicad" >/dev/null 2>&1; then
+            echo "kistudio: replacing the KiStudio that was installed from the .tar.xz package"
+            rm -rf "$prefix"
+        fi
+        ;;
+esac
+
+exit 0

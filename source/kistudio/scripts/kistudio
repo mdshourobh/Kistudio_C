@@ -1,0 +1,204 @@
+#!/usr/bin/env bash
+# KiStudio: KiCad with the KiStudio workspace (ribbon, document tabs, Projects pane).
+#
+#   kistudio [project.kicad_pro]   start the workspace, optionally with a project
+#   kistudio --version             the version of KiStudio and of the KiCad it is built on
+#   kistudio --print-theme         "dark" or "light": the look it would start with
+#   kistudio --refresh-display     (WSL only) restart WSLg's display server first.  WSLg
+#                                  stops passing pointer shapes (resize arrows, text
+#                                  cursor) to Windows after the PC has slept or been
+#                                  locked; restarting it brings them back.  It closes
+#                                  every open Linux window.
+#
+# Under WSL the display server is also restarted without being asked, when that costs
+# nothing: no other Linux program has a window open and the server has been running for
+# more than ten minutes.  So closing KiStudio and starting it again brings the pointer
+# shapes back.  KISTUDIO_REFRESH_DISPLAY=0 switches that off.
+#
+# The programs are KiCad's own and keep their names (kicad, kicad-cli, pcbnew ...); this
+# script only prepares the environment and starts "kicad".
+#
+# Environment:
+#   KISTUDIO_THEME=dark|light   the look, instead of following the desktop
+#   KISTUDIO_KICAD=/path/kicad  the kicad binary to run (default: the one next to this
+#                               script, else the one on PATH)
+#   KISTUDIO_UI=0               stock KiCad interface from the same programs
+#   KISTUDIO_REFRESH_DISPLAY=0  (WSL) never restart the display server unasked
+# A file ~/.config/kistudio/env, if there is one, is read first: a place for settings of
+# this machine such as MESA_D3D12_DEFAULT_ADAPTER_NAME.
+
+here=$(dirname "$(readlink -f "$0")")
+
+# Written once, in kistudio/VERSION.txt; installed beside the other shared files.
+KISTUDIO_VERSION=$(head -n 1 "$here/../share/kistudio/VERSION.txt" 2>/dev/null || echo unknown)
+
+if [ -n "${KISTUDIO_KICAD:-}" ]; then
+    kicad=$KISTUDIO_KICAD
+elif [ -x "$here/kicad" ]; then
+    kicad=$here/kicad
+    PATH=$here:$PATH
+else
+    kicad=kicad
+fi
+
+if [ -f "${XDG_CONFIG_HOME:-$HOME/.config}/kistudio/env" ]; then
+    # shellcheck disable=SC1091
+    . "${XDG_CONFIG_HOME:-$HOME/.config}/kistudio/env"
+fi
+
+if [ "${1:-}" = "--version" ]; then
+    cli=$(dirname "$kicad")/kicad-cli
+    [ -x "$cli" ] || cli=kicad-cli
+    echo "KiStudio $KISTUDIO_VERSION (KiCad $("$cli" version 2>/dev/null || echo unknown))"
+    exit 0
+fi
+
+wsl_exe=/mnt/c/Windows/System32/wsl.exe
+
+# How long WSLg's display server has been running, in seconds; nothing when unknown.  It
+# runs in WSL's system distribution, which is asked through Windows.
+display_age() {
+    "$wsl_exe" --system -d "$WSL_DISTRO_NAME" sh -lc "ps -o etimes= -C weston" 2>/dev/null \
+        | tr -d '\0\r ' | head -n 1
+}
+
+# True when no Linux program has a window on WSLg's display, so that restarting the
+# display loses nothing.  False also when that cannot be told.
+display_is_idle() {
+    command -v xlsclients >/dev/null 2>&1 || return 1
+    [ -S /tmp/.X11-unix/X0 ] || return 1
+
+    # Programs with X windows.
+    local clients
+    clients=$(DISPLAY=:0 timeout 5 xlsclients 2>/dev/null) || return 1
+    [ -z "$clients" ] || return 1
+
+    # Programs that talk to the display directly (Wayland); one that is on another
+    # display of its own (DISPLAY set to something else) does not count.
+    local maps pid display
+    for maps in /proc/[0-9]*/maps; do
+        pid=${maps#/proc/}
+        pid=${pid%/maps}
+        [ "$pid" = "$$" ] && continue
+        grep -q libwayland-client "$maps" 2>/dev/null || continue
+        display=$(tr '\0' '\n' < "/proc/$pid/environ" 2>/dev/null | sed -n 's/^DISPLAY=//p' | head -n 1)
+        case "$display" in
+            ''|:0|:0.0) return 1 ;;
+        esac
+    done
+
+    return 0
+}
+
+# Restart WSLg's display server and wait until the new one answers.
+refresh_display() {
+    "$wsl_exe" --system -d "$WSL_DISTRO_NAME" sh -lc "pkill -9 weston" >/dev/null 2>&1
+
+    local probe=
+    command -v xlsclients >/dev/null 2>&1 && probe=xlsclients
+    [ -z "$probe" ] && command -v xdpyinfo >/dev/null 2>&1 && probe=xdpyinfo
+
+    sleep 2
+
+    for _ in $(seq 1 30); do
+        if [ -S /tmp/.X11-unix/X0 ]; then
+            # Without a program to ask the server with, give it a moment instead.
+            [ -n "$probe" ] || { sleep 4; break; }
+            DISPLAY=:0 timeout 2 "$probe" >/dev/null 2>&1 && break
+        fi
+        sleep 1
+    done
+    sleep 1
+}
+
+if [ "${1:-}" = "--refresh-display" ]; then
+    shift
+
+    if [ -n "${WSL_DISTRO_NAME:-}" ] && [ -x "$wsl_exe" ]; then
+        echo "Restarting the WSLg display server..."
+        refresh_display
+    else
+        echo "--refresh-display only applies under WSL; continuing."
+    fi
+elif [ -n "${WSL_DISTRO_NAME:-}" ] && [ -x "$wsl_exe" ] && [ "${1:-}" != "--print-theme" ] \
+     && [ "${KISTUDIO_REFRESH_DISPLAY:-1}" != 0 ] && display_is_idle; then
+    age=$(display_age)
+
+    case "$age" in
+        ''|*[!0-9]*) ;;
+        *)
+            if [ "$age" -gt 600 ]; then
+                echo "Restarting the WSLg display server (nothing else is open on it)..."
+                refresh_display
+            fi
+            ;;
+    esac
+fi
+
+# Under WSL the display is WSLg's.  A shortcut started from Windows may come without it.
+if [ -n "${WSL_DISTRO_NAME:-}" ]; then
+    : "${DISPLAY:=:0}"
+    export DISPLAY
+
+    # WSLg draws OpenGL in software unless Mesa is told to use the graphics card through
+    # Direct3D 12.
+    if [ -z "${GALLIUM_DRIVER:-}" ] && [ -e /dev/dxg ] \
+       && ls /usr/lib/*/dri/d3d12_dri.so >/dev/null 2>&1; then
+        export GALLIUM_DRIVER=d3d12
+    fi
+fi
+
+# The workspace hosts KiCad's windows through X11.
+: "${GDK_BACKEND:=x11}"
+export GDK_BACKEND
+
+# Prints "dark" or "light" for the desktop this session is shown on.
+desktop_theme() {
+    local reg=/mnt/c/Windows/System32/reg.exe
+
+    # Under WSL the desktop is Windows: ask it for the app theme.
+    if [ -n "${WSL_DISTRO_NAME:-}" ] && [ -x "$reg" ]; then
+        local value
+        value=$("$reg" query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize' \
+                       /v AppsUseLightTheme 2>/dev/null | tr -d '\r' | awk '/AppsUseLightTheme/ { print $3 }')
+        case "$value" in
+            0x0) echo dark;  return ;;
+            0x1) echo light; return ;;
+        esac
+    fi
+
+    # Linux desktops: the freedesktop colour scheme, then the name of the GTK theme.
+    if command -v gsettings >/dev/null 2>&1; then
+        case "$(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null)" in
+            *prefer-dark*)  echo dark;  return ;;
+            *prefer-light*) echo light; return ;;
+        esac
+        case "$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null)" in
+            *[Dd]ark*) echo dark; return ;;
+        esac
+    fi
+
+    echo light
+}
+
+case "${KISTUDIO_THEME:-}" in
+    dark|light) ;;
+    *) KISTUDIO_THEME=$(desktop_theme) ;;
+esac
+export KISTUDIO_THEME
+
+# KiCad's own widgets and icons follow the GTK theme variant.
+if [ -z "${GTK_THEME:-}" ]; then
+    if [ "$KISTUDIO_THEME" = dark ]; then
+        export GTK_THEME=Adwaita:dark
+    else
+        export GTK_THEME=Adwaita
+    fi
+fi
+
+if [ "${1:-}" = "--print-theme" ]; then
+    echo "$KISTUDIO_THEME"
+    exit 0
+fi
+
+exec "$kicad" "$@"

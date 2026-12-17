@@ -1,0 +1,95 @@
+#!/bin/sh
+# After the files are in place: KiCad's command names.
+#
+# The package keeps everything under /opt/kistudio, so that it can be installed next to
+# the "kicad" package.  Programs and agents that look for KiCad look for "kicad" and
+# "kicad-cli" on the PATH; when no other KiCad is there, links to this one are put in
+# /usr/local/bin, and "import pcbnew" is made to work in the system's Python.
+#
+#   KISTUDIO_KICAD_COMMANDS=yes|no|auto   in the environment of apt or dpkg, decides it
+#                                         instead ("auto" is the default)
+set -e
+
+prefix=/opt/kistudio
+programs="kicad kicad-cli eeschema pcbnew gerbview pl_editor pcb_calculator bitmap2component"
+
+# Prints the first KiCad command on the system's PATH that is not this package's.
+other_kicad() {
+    for program in kicad kicad-cli; do
+        for directory in /usr/local/sbin /usr/local/bin /usr/sbin /usr/bin /sbin /bin /snap/bin; do
+            candidate=$directory/$program
+
+            if [ -e "$candidate" ] && [ "$(readlink -f "$candidate")" != "$prefix/bin/$program" ]; then
+                echo "$candidate"
+                return 0
+            fi
+        done
+    done
+
+    return 1
+}
+
+site_packages() {
+    python3 -c 'import sysconfig; print(sysconfig.get_path("purelib", "posix_local"))' 2>/dev/null \
+        || echo /usr/local/lib/python3/dist-packages
+}
+
+remove_links() {
+    for program in $programs; do
+        link=/usr/local/bin/$program
+
+        if [ -L "$link" ] && [ "$(readlink "$link")" = "$prefix/bin/$program" ]; then
+            rm -f "$link"
+        fi
+    done
+
+    find /usr/local/lib -name kistudio-kicad.pth -delete 2>/dev/null || true
+}
+
+case "$1" in
+    configure)
+        # The .tar.xz installer's link; /usr/bin/kistudio of this package replaces it.
+        link=/usr/local/bin/kistudio
+
+        if [ -L "$link" ] && [ "$(readlink "$link")" = "$prefix/bin/kistudio" ]; then
+            rm -f "$link"
+        fi
+
+        # Python's caches for this machine's Python (postrm removes them).
+        python3 -m compileall -q "$prefix/lib/python3/dist-packages" \
+                "$prefix/share/kicad/scripting" >/dev/null 2>&1 || true
+
+        mode=${KISTUDIO_KICAD_COMMANDS:-auto}
+
+        if [ "$mode" = auto ]; then
+            if other=$(other_kicad); then
+                echo "kistudio: another KiCad is on the PATH ($other); its commands are left as they are."
+                echo "kistudio: this one's are in $prefix/bin (kicad, kicad-cli, pcbnew ...)."
+                mode=keep
+            else
+                mode=yes
+            fi
+        fi
+
+        case "$mode" in
+            yes)
+                mkdir -p /usr/local/bin
+
+                for program in $programs; do
+                    if [ -x "$prefix/bin/$program" ]; then
+                        ln -sfn "$prefix/bin/$program" "/usr/local/bin/$program"
+                    fi
+                done
+
+                site=$(site_packages)
+                mkdir -p "$site"
+                echo "$prefix/lib/python3/dist-packages" > "$site/kistudio-kicad.pth"
+                ;;
+            no)
+                remove_links
+                ;;
+        esac
+        ;;
+esac
+
+exit 0

@@ -1,0 +1,34 @@
+KiStudio
+========
+
+KiStudio is a modified version of KiCad (https://www.kicad.org), the free electronics
+design suite. It adds a workspace interface on top of KiCad 10.0.8; the schematic editor,
+PCB editor, 3D viewer, file formats and command-line tools are KiCad's.
+
+Copyright of KiCad: The KiCad Developers and contributors (see KiCad's AUTHORS.txt and the
+About box of the program).
+KiStudio additions: the files under kistudio/ in the source, and the seven hooks listed in
+source/kistudio/README.md.
+
+Licence
+-------
+KiCad and KiStudio are free software: you can redistribute them and/or modify them under
+the terms of the GNU General Public License as published by the Free Software Foundation,
+either version 3 of the License, or (at your option) any later version. They are
+distributed in the hope that they will be useful, but WITHOUT ANY WARRANTY; without even
+the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. The licence
+text is LICENSE.GPLv3; LICENSE.README (from KiCad) lists the licences of the libraries
+KiCad includes.
+
+Source code
+-----------
+The complete corresponding source of the program in linux/ is KiCad 10.0.8
+(https://gitlab.com/kicad/code/kicad, tag 10.0.8) with source/kistudio-kicad-10.0.8.patch
+applied; source/build-from-source.sh builds it.
+
+Names
+-----
+"KiCad" is a trademark of the KiCad project. KiStudio is not an official KiCad release and
+is not endorsed by the KiCad project; it is named differently for that reason. Problems
+found in KiStudio should be reported to whoever gave you KiStudio, not to KiCad, unless
+they also occur with KISTUDIO_UI=0 and in an official KiCad build.

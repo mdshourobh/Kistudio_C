@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=KiStudio
+GenericName=Electronics Design
+Comment=Schematic and PCB design in one workspace (KiCad 10.0 engine)
+Exec=/opt/kistudio/bin/kistudio %f
+Icon=kistudio
+Terminal=false
+Categories=Development;Electronics;Engineering;
+MimeType=application/x-kicad-project;
+StartupNotify=true
+StartupWMClass=KiCad
+Keywords=PCB;schematic;EDA;KiCad;circuit;
