@@ -28,7 +28,9 @@
 #include <config.h>
 #include <algorithm>
 #include <cstdlib>
+#include <cmath>
 #include <functional>
+#include <limits>
 #include <map>
 #include <optional>
 #include <typeinfo>
@@ -167,10 +169,22 @@ const int SIDE_PANEL_LAYER = 4;
 // The Projects pane's column on the left, outside the editor's tool bars.
 const int PROJECTS_LAYER = 9;
 
-// Menu ids of a tab's context menu (only used inside one popup).
-const int MENU_SHOW = wxID_HIGHEST + 27601;
-const int MENU_TOGGLE_DOCK = wxID_HIGHEST + 27602;
-const int MENU_CLOSE = wxID_HIGHEST + 27603;
+// Menu ids of a tab's context menu (only used inside one popup).  They must stay below
+// 32768: Windows hands a menu command's id over in 16 bits, which wxWidgets reads as a
+// signed number, so a larger id comes back negative and the command is lost.
+const int MENU_SHOW = wxID_HIGHEST + 17601;
+const int MENU_TOGGLE_DOCK = wxID_HIGHEST + 17602;
+const int MENU_CLOSE = wxID_HIGHEST + 17603;
+
+// Showing two documents at once: one id per document of the table for each arrangement.
+const int MENU_SPLIT_SIDE = wxID_HIGHEST + 17610;
+const int MENU_SPLIT_STACKED = wxID_HIGHEST + 17630;
+const int MENU_SPLIT_SWAP = wxID_HIGHEST + 17650;
+const int MENU_SPLIT_TURN = wxID_HIGHEST + 17651;
+const int MENU_SPLIT_END = wxID_HIGHEST + 17652;
+
+static_assert( wxID_HIGHEST + 17652 < 32768, "menu ids must fit a signed 16-bit number" );
+const int MENU_SPLIT_RANGE = 20;
 
 struct DOCUMENT_INFO
 {
@@ -486,6 +500,429 @@ wxTopLevelWindow* dockedFrame( DOCUMENT aDocument )
     wxTopLevelWindow* frame = findFrame( aDocument );
 
     return isOpen( frame ) && !isUndocked( aDocument ) ? frame : nullptr;
+}
+
+
+// ---------------------------------------------------------------------------------------
+// Two documents at once: side by side, or one above the other, in the workspace window
+// ---------------------------------------------------------------------------------------
+
+// "side|<first>|<second>|<share>" or "stacked|<first>|<second>|<share>" while two
+// documents share the workspace window; <first> is on the left (or on top) and <share>
+// is the part of the window it has.  In the environment, for the code of every frame.
+const wxString SPLIT_VARIABLE = wxS( "KISTUDIO_SPLIT" );
+
+const double SPLIT_MIN_SHARE = 0.15;
+const double SPLIT_MAX_SHARE = 0.85;
+
+/// Width of the bar between the two documents, which moves the division.
+const int SPLIT_BAR_DIP = 6;
+
+struct SPLIT
+{
+    bool     stacked = false;              ///< one above the other; side by side otherwise
+    DOCUMENT first = DOCUMENT::SCHEMATIC;  ///< on the left, or on top
+    DOCUMENT second = DOCUMENT::PCB;       ///< on the right, or below
+    double   share = 0.5;                  ///< part of the window the first one has
+};
+
+
+std::optional<DOCUMENT> documentWithKey( const wxString& aKey )
+{
+    for( const DOCUMENT_INFO& info : documentTable() )
+    {
+        if( info.key == aKey )
+            return info.document;
+    }
+
+    return std::nullopt;
+}
+
+
+/// The split as it was asked for, whether or not both documents are still there.
+std::optional<SPLIT> recordedSplit()
+{
+    wxString value;
+
+    if( !wxGetEnv( SPLIT_VARIABLE, &value ) || value.IsEmpty() )
+        return std::nullopt;
+
+    const wxArrayString     parts = wxSplit( value, '|' );
+    std::optional<DOCUMENT> first;
+    std::optional<DOCUMENT> second;
+    double                  share = 0.5;
+
+    if( parts.size() == 4 )
+    {
+        first = documentWithKey( parts[1] );
+        second = documentWithKey( parts[2] );
+    }
+
+    if( !first || !second || *first == *second || !parts[3].ToCDouble( &share ) )
+        return std::nullopt;
+
+    SPLIT split;
+    split.stacked = parts[0] == wxS( "stacked" );
+    split.first = *first;
+    split.second = *second;
+    split.share = std::clamp( share, SPLIT_MIN_SHARE, SPLIT_MAX_SHARE );
+    return split;
+}
+
+
+void recordSplit( const std::optional<SPLIT>& aSplit )
+{
+    if( !aSplit )
+    {
+        wxUnsetEnv( SPLIT_VARIABLE );
+        return;
+    }
+
+    wxSetEnv( SPLIT_VARIABLE,
+              wxString( aSplit->stacked ? wxS( "stacked" ) : wxS( "side" ) ) + wxS( "|" )
+                      + documentInfo( aSplit->first ).key + wxS( "|" )
+                      + documentInfo( aSplit->second ).key + wxS( "|" )
+                      + wxString::FromCDouble( aSplit->share, 4 ) );
+}
+
+
+/// The split in effect: both of its documents open and inside the workspace window.
+std::optional<SPLIT> activeSplit()
+{
+    std::optional<SPLIT> split = recordedSplit();
+
+    if( !split || !findTopLevel( HOST_FRAME_NAME ) || !dockedFrame( split->first )
+        || !dockedFrame( split->second ) )
+    {
+        return std::nullopt;
+    }
+
+    return split;
+}
+
+
+bool inSplit( const SPLIT& aSplit, DOCUMENT aDocument )
+{
+    return aDocument == aSplit.first || aDocument == aSplit.second;
+}
+
+
+DOCUMENT splitPartner( const SPLIT& aSplit, DOCUMENT aDocument )
+{
+    return aDocument == aSplit.first ? aSplit.second : aSplit.first;
+}
+
+
+/// Whether a document can be one of two shown at once: the plugin manager is a dialog.
+bool splittable( DOCUMENT aDocument )
+{
+    return aDocument != DOCUMENT::PLUGINS;
+}
+
+
+/// The parts of the workspace window's container the two documents fill, and the bar
+/// between them.
+void splitAreas( const SPLIT& aSplit, const wxSize& aSize, int aBar, wxRect& aFirst,
+                 wxRect& aSecond, wxRect& aBarArea )
+{
+    const int extent = aSplit.stacked ? aSize.y : aSize.x;
+    const int room = std::max( 2, extent - aBar );
+    const int firstExtent = std::clamp( (int) std::lround( room * aSplit.share ), 1, room - 1 );
+    const int secondStart = firstExtent + aBar;
+    const int secondExtent = std::max( 1, extent - secondStart );
+
+    if( aSplit.stacked )
+    {
+        aFirst = wxRect( 0, 0, aSize.x, firstExtent );
+        aBarArea = wxRect( 0, firstExtent, aSize.x, aBar );
+        aSecond = wxRect( 0, secondStart, aSize.x, secondExtent );
+    }
+    else
+    {
+        aFirst = wxRect( 0, 0, firstExtent, aSize.y );
+        aBarArea = wxRect( firstExtent, 0, aBar, aSize.y );
+        aSecond = wxRect( secondStart, 0, secondExtent, aSize.y );
+    }
+}
+
+
+/// Give every document of the workspace window its place: all of the window, or its half
+/// of it during a split.  The two documents of a split come to the front, aOnTop (when it
+/// is one of them) last, with the keyboard.
+void applySplitLayout( std::optional<DOCUMENT> aOnTop = std::nullopt )
+{
+    wxTopLevelWindow* host = findTopLevel( HOST_FRAME_NAME );
+    wxWindow* container = host ? wxWindow::FindWindowByName( HOST_CONTAINER_NAME, host ) : nullptr;
+
+    if( !container )
+        return;
+
+    for( const DOCUMENT_INFO& info : documentTable() )
+    {
+        wxTopLevelWindow* frame = dockedFrame( info.document );
+
+        if( frame && EMBED::IsAttached( frame, container ) )
+            EMBED::Fit( frame, container, true );
+    }
+
+    std::optional<SPLIT> split = activeSplit();
+
+    if( !split )
+        return;
+
+    const DOCUMENT    top = aOnTop && inSplit( *split, *aOnTop ) ? *aOnTop : split->first;
+    wxTopLevelWindow* partner = dockedFrame( splitPartner( *split, top ) );
+    wxTopLevelWindow* topFrame = dockedFrame( top );
+
+    if( partner )
+        EMBED::Raise( partner );
+
+    if( topFrame )
+    {
+        EMBED::Raise( topFrame );
+        EMBED::Focus( topFrame );
+    }
+}
+
+
+/// Bring a document of the workspace window to the front.  During a split the other
+/// document comes forward with it, so that both stay in sight.
+void raiseDocument( wxTopLevelWindow* aFrame )
+{
+    if( !aFrame )
+        return;
+
+    std::optional<SPLIT>    split = activeSplit();
+    std::optional<DOCUMENT> document = documentOf( aFrame );
+
+    if( split && document && inSplit( *split, *document ) )
+    {
+        if( wxTopLevelWindow* partner = dockedFrame( splitPartner( *split, *document ) ) )
+            EMBED::Raise( partner );
+    }
+
+    EMBED::Raise( aFrame );
+}
+
+
+/// Show two documents at once: aFirst on the left (or on top), aSecond beside (or below) it.
+void splitDocuments( DOCUMENT aFirst, DOCUMENT aSecond, bool aStacked )
+{
+    SPLIT split;
+    split.first = aFirst;
+    split.second = aSecond;
+    split.stacked = aStacked;
+
+    // The division stays where it was put for this arrangement.
+    if( std::optional<SPLIT> earlier = recordedSplit(); earlier && earlier->stacked == aStacked )
+        split.share = earlier->share;
+
+    recordSplit( split );
+    applySplitLayout( aFirst );
+}
+
+
+/// One document again in the whole window: aKeep in front.
+void endSplit( std::optional<DOCUMENT> aKeep )
+{
+    recordSplit( std::nullopt );
+    applySplitLayout();
+
+    if( wxTopLevelWindow* frame = aKeep ? dockedFrame( *aKeep ) : nullptr )
+    {
+        EMBED::Raise( frame );
+        EMBED::Focus( frame );
+    }
+}
+
+
+/// During a split, a document that comes to the front takes the place of one of the two:
+/// of aReplaced when that is one of them, otherwise of the second.  It has to be open in
+/// the workspace window.
+void takeSplitPlace( DOCUMENT aDocument, std::optional<DOCUMENT> aReplaced )
+{
+    std::optional<SPLIT> split = activeSplit();
+
+    if( !split || inSplit( *split, aDocument ) || !splittable( aDocument )
+        || !dockedFrame( aDocument ) )
+    {
+        return;
+    }
+
+    const DOCUMENT replaced = aReplaced && inSplit( *split, *aReplaced ) ? *aReplaced
+                                                                         : split->second;
+
+    if( replaced == split->first )
+        split->first = aDocument;
+    else
+        split->second = aDocument;
+
+    recordSplit( split );
+}
+
+
+// ---------------------------------------------------------------------------------------
+// One workspace window over monitors that stand side by side
+// ---------------------------------------------------------------------------------------
+
+// While the workspace window is spread over several monitors: where it was before,
+// "x y width height maximized", to go back to.
+const wxString SPAN_RESTORE_VARIABLE = wxS( "KISTUDIO_SPAN_RESTORE" );
+
+
+/// The monitor a window is on together with the monitors in a row with it, edge to edge,
+/// that are the same as it: the same size, resolution and scaling.  The area is their
+/// work areas joined (as high as all of them allow, without the taskbar).  Empty when no
+/// such monitor stands beside it.
+wxRect spanArea( wxWindow* aWindow )
+{
+    const unsigned count = wxDisplay::GetCount();
+
+    if( count < 2 || !aWindow )
+        return wxRect();
+
+    int own = wxDisplay::GetFromWindow( aWindow );
+
+    if( own == wxNOT_FOUND )
+        own = 0;
+
+    const wxDisplay base( (unsigned) own );
+    const wxRect    baseGeometry = base.GetGeometry();
+    const double    baseScale = base.GetScaleFactor();
+
+    auto same = [&]( const wxDisplay& aOther )
+    {
+        const wxRect geometry = aOther.GetGeometry();
+
+        return geometry.width == baseGeometry.width && geometry.height == baseGeometry.height
+               && geometry.y == baseGeometry.y
+               && std::abs( aOther.GetScaleFactor() - baseScale ) < 0.01;
+    };
+
+    // From the window's monitor to the left and to the right, as long as the next one
+    // touches the last and is the same.
+    std::vector<unsigned> row = { (unsigned) own };
+
+    for( int direction : { -1, 1 } )
+    {
+        wxRect edge = baseGeometry;
+        bool   found = true;
+
+        while( found )
+        {
+            found = false;
+
+            for( unsigned index = 0; index < count; ++index )
+            {
+                if( std::find( row.begin(), row.end(), index ) != row.end() )
+                    continue;
+
+                const wxDisplay other( index );
+                const wxRect    geometry = other.GetGeometry();
+                const bool      touches = direction < 0 ? geometry.GetRight() + 1 == edge.x
+                                                        : geometry.x == edge.GetRight() + 1;
+
+                if( touches && same( other ) )
+                {
+                    row.push_back( index );
+                    edge = geometry;
+                    found = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    if( row.size() < 2 )
+        return wxRect();
+
+    int left = std::numeric_limits<int>::max();
+    int top = std::numeric_limits<int>::min();
+    int right = std::numeric_limits<int>::min();
+    int bottom = std::numeric_limits<int>::max();
+
+    for( unsigned index : row )
+    {
+        const wxRect work = wxDisplay( index ).GetClientArea();
+
+        left = std::min( left, work.x );
+        top = std::max( top, work.y );
+        right = std::max( right, work.GetRight() );
+        bottom = std::min( bottom, work.GetBottom() );
+    }
+
+    if( right <= left || bottom <= top )
+        return wxRect();
+
+    return wxRect( wxPoint( left, top ), wxPoint( right, bottom ) );
+}
+
+
+bool monitorsSpanned()
+{
+    wxString value;
+
+    return wxGetEnv( SPAN_RESTORE_VARIABLE, &value ) && !value.IsEmpty();
+}
+
+
+/// Spread the workspace window over the monitors beside the one it is on, as one wide
+/// screen, or put it back where it was.  aQuiet: say nothing when it cannot be spread.
+void setMonitorsSpanned( bool aSpan, bool aQuiet )
+{
+    wxTopLevelWindow* host = findTopLevel( HOST_FRAME_NAME );
+
+    if( !host || aSpan == monitorsSpanned() )
+        return;
+
+    if( aSpan )
+    {
+        const wxRect area = spanArea( host );
+
+        if( area.IsEmpty() )
+        {
+            if( !aQuiet )
+            {
+                wxMessageBox( _( "The workspace can be spread over monitors that stand side by "
+                                 "side and are the same: the same size, resolution and "
+                                 "scaling.\n\nNo such monitor was found next to the one the "
+                                 "window is on." ),
+                              wxS( KISTUDIO_NAME ), wxOK | wxICON_INFORMATION, host );
+            }
+
+            return;
+        }
+
+        const bool maximized = host->IsMaximized();
+
+        if( maximized )
+            host->Maximize( false );
+
+        const wxRect normal = host->GetRect();
+
+        wxSetEnv( SPAN_RESTORE_VARIABLE,
+                  wxString::Format( wxS( "%d %d %d %d %d" ), normal.x, normal.y, normal.width,
+                                    normal.height, maximized ? 1 : 0 ) );
+        EMBED::PlaceOver( host, area );
+        return;
+    }
+
+    wxString value;
+    wxGetEnv( SPAN_RESTORE_VARIABLE, &value );
+    wxUnsetEnv( SPAN_RESTORE_VARIABLE );
+
+    wxStringTokenizer tokens( value, wxS( " " ), wxTOKEN_STRTOK );
+    long              values[5] = { 0, 0, 0, 0, 0 };
+    int               read = 0;
+
+    while( tokens.HasMoreTokens() && read < 5 && tokens.GetNextToken().ToLong( &values[read] ) )
+        ++read;
+
+    if( read == 5 && values[2] > 0 && values[3] > 0 )
+        host->SetSize( wxRect( values[0], values[1], values[2], values[3] ) );
+
+    if( read == 5 && values[4] != 0 )
+        host->Maximize( true );
 }
 
 
@@ -916,8 +1353,26 @@ void activateDocument( wxTopLevelWindow* aFrom, DOCUMENT aDocument )
             if( !EMBED::IsAttached( target, container ) )
                 EMBED::Attach( target, container );
 
-            EMBED::Fit( target, container, false );
-            EMBED::Raise( target );
+            std::optional<SPLIT> split = activeSplit();
+
+            if( split && !inSplit( *split, aDocument ) && splittable( aDocument ) )
+            {
+                // Two documents are shown: this one takes the place of the one it was asked
+                // for from (its tabs were used), or of the one in front.
+                std::optional<DOCUMENT> replaced = documentOf( aFrom );
+                wxString                front;
+
+                if( !replaced && wxGetEnv( FRONT_DOCUMENT_VARIABLE, &front ) )
+                    replaced = documentWithKey( front );
+
+                takeSplitPlace( aDocument, replaced );
+                applySplitLayout( aDocument );
+            }
+            else
+            {
+                EMBED::Fit( target, container, false );
+                raiseDocument( target );
+            }
 
             if( host->IsIconized() )
                 host->Iconize( false );
@@ -1091,7 +1546,8 @@ void setDocumentUndocked( DOCUMENT aDocument, bool aUndocked )
         {
             setUndockedFlag( aDocument, false );
             EMBED::Attach( target, findContainer() );
-            EMBED::Raise( target );
+            EMBED::Fit( target, findContainer(), true );
+            raiseDocument( target );
             host->Raise();
             EMBED::Focus( target );
         }
@@ -1641,21 +2097,121 @@ void WORKSPACE_BAR::showContextMenu( const TAB& aTab )
     {
         menu.Append( MENU_TOGGLE_DOCK, undocked ? _( "Attach to Workspace" )
                                                 : _( "Detach into Own Window" ) );
+    }
+
+    // Two documents at once, in the workspace window.
+    std::vector<wxMenu*>       submenus;
+    const std::optional<SPLIT> split = activeSplit();
+
+    if( aTab.open && !undocked && findHost() && splittable( document ) && !m_modal )
+    {
+        wxMenu* side = new wxMenu();
+        wxMenu* stacked = new wxMenu();
+
+        for( size_t index = 0; index < documentTable().size() && (int) index < MENU_SPLIT_RANGE;
+             ++index )
+        {
+            const DOCUMENT other = documentTable()[index].document;
+
+            if( other == document || !splittable( other ) || !dockedFrame( other ) )
+                continue;
+
+            side->Append( MENU_SPLIT_SIDE + (int) index, documentLabel( other ) );
+            stacked->Append( MENU_SPLIT_STACKED + (int) index, documentLabel( other ) );
+        }
+
+        if( side->GetMenuItemCount() > 0 )
+        {
+            menu.AppendSeparator();
+            menu.AppendSubMenu( side, _( "Side by Side With" ),
+                                _( "Show this document on the left and the chosen one on "
+                                   "the right" ) );
+            menu.AppendSubMenu( stacked, _( "Above and Below With" ),
+                                _( "Show this document on top and the chosen one below it" ) );
+            submenus = { side, stacked };
+        }
+        else
+        {
+            delete side;
+            delete stacked;
+        }
+
+        if( split && inSplit( *split, document ) )
+        {
+            if( submenus.empty() )
+                menu.AppendSeparator();
+
+            menu.Append( MENU_SPLIT_SWAP, split->stacked ? _( "Swap Top and Bottom" )
+                                                         : _( "Swap Left and Right" ) );
+            menu.Append( MENU_SPLIT_TURN, split->stacked ? _( "Show Side by Side" )
+                                                         : _( "Show Above and Below" ) );
+            menu.Append( MENU_SPLIT_END, _( "Show Alone" ) );
+        }
+    }
+
+    if( aTab.open && info.closable )
+    {
         menu.AppendSeparator();
         menu.Append( MENU_CLOSE, _( "Close" ) );
     }
 
-    menu.Bind( wxEVT_MENU,
-               [requester, document, undocked]( wxCommandEvent& aMenuEvent )
-               {
-                   switch( aMenuEvent.GetId() )
-                   {
-                   case MENU_SHOW:        activateDocument( requester, document );       break;
-                   case MENU_TOGGLE_DOCK: setDocumentUndocked( document, !undocked );    break;
-                   case MENU_CLOSE:       closeDocument( document );                     break;
-                   default:               aMenuEvent.Skip();                             break;
-                   }
-               } );
+    auto handler =
+            [requester, document, undocked]( wxCommandEvent& aMenuEvent )
+            {
+                const int id = aMenuEvent.GetId();
+
+                if( id >= MENU_SPLIT_SIDE && id < MENU_SPLIT_SIDE + MENU_SPLIT_RANGE )
+                {
+                    splitDocuments( document, documentTable()[id - MENU_SPLIT_SIDE].document,
+                                    false );
+                    return;
+                }
+
+                if( id >= MENU_SPLIT_STACKED && id < MENU_SPLIT_STACKED + MENU_SPLIT_RANGE )
+                {
+                    splitDocuments( document, documentTable()[id - MENU_SPLIT_STACKED].document,
+                                    true );
+                    return;
+                }
+
+                std::optional<SPLIT> current = activeSplit();
+
+                switch( id )
+                {
+                case MENU_SHOW:        activateDocument( requester, document );       break;
+                case MENU_TOGGLE_DOCK: setDocumentUndocked( document, !undocked );    break;
+                case MENU_CLOSE:       closeDocument( document );                     break;
+
+                case MENU_SPLIT_SWAP:
+                    if( current )
+                    {
+                        std::swap( current->first, current->second );
+                        current->share = 1.0 - current->share;
+                        recordSplit( current );
+                        applySplitLayout( document );
+                    }
+
+                    break;
+
+                case MENU_SPLIT_TURN:
+                    if( current )
+                    {
+                        current->stacked = !current->stacked;
+                        recordSplit( current );
+                        applySplitLayout( document );
+                    }
+
+                    break;
+
+                case MENU_SPLIT_END:   endSplit( document );                          break;
+                default:               aMenuEvent.Skip();                             break;
+                }
+            };
+
+    menu.Bind( wxEVT_MENU, handler );
+
+    for( wxMenu* submenu : submenus )
+        submenu->Bind( wxEVT_MENU, handler );
 
     PopupMenu( &menu );
     refreshStates();
@@ -1765,12 +2321,16 @@ private:
     void onPollTimer( wxTimerEvent& aEvent );
     void onSettleTimer( wxTimerEvent& aEvent );
     void onOwnerDestroy( wxWindowDestroyEvent& aEvent );
+    void onContainerMouse( wxMouseEvent& aEvent );
+    void onContainerCaptureLost( wxMouseCaptureLostEvent& aEvent );
+    void fitSplit();
 
     wxTopLevelWindow*       m_owner;
     wxPanel*                m_container;
     wxTimer                 m_pollTimer;
     wxTimer                 m_settleTimer;   ///< runs out when resizing has paused
     std::optional<DOCUMENT> m_frontDocument;
+    bool                    m_draggingSplit; ///< the bar between two documents is being moved
 };
 
 
@@ -1813,7 +2373,8 @@ HOST_FRAME::HOST_FRAME( wxTopLevelWindow* aOwner ) :
         wxFrame( nullptr, wxID_ANY, wxS( "KiStudio" ), wxDefaultPosition, wxDefaultSize,
                  wxDEFAULT_FRAME_STYLE, HOST_FRAME_NAME ),
         m_owner( aOwner ),
-        m_container( nullptr )
+        m_container( nullptr ),
+        m_draggingSplit( false )
 {
     const PALETTE& palette = Theme();
 
@@ -1848,6 +2409,16 @@ HOST_FRAME::HOST_FRAME( wxTopLevelWindow* aOwner ) :
     Bind( wxEVT_CHAR_HOOK, &HOST_FRAME::onCharHook, this );
     m_container->Bind( wxEVT_SIZE, &HOST_FRAME::onContainerSize, this );
 
+    // The bar between two documents shown at once is the container itself, showing
+    // through the gap the frames leave.
+    for( const wxEventTypeTag<wxMouseEvent>& type :
+         { wxEVT_LEFT_DOWN, wxEVT_LEFT_UP, wxEVT_LEFT_DCLICK, wxEVT_MOTION, wxEVT_LEAVE_WINDOW } )
+    {
+        m_container->Bind( type, &HOST_FRAME::onContainerMouse, this );
+    }
+
+    m_container->Bind( wxEVT_MOUSE_CAPTURE_LOST, &HOST_FRAME::onContainerCaptureLost, this );
+
     m_pollTimer.SetOwner( this );
     Bind( wxEVT_TIMER, &HOST_FRAME::onPollTimer, this, m_pollTimer.GetId() );
     m_pollTimer.Start( HOST_POLL_INTERVAL_MS );
@@ -1878,8 +2449,8 @@ wxString HOST_FRAME::geometryFile() const
 
 void HOST_FRAME::loadGeometry()
 {
-    // "x y width height maximized", written by saveGeometry().
-    long   values[5] = { 0, 0, 0, 0, 1 };
+    // "x y width height maximized [spread]", written by saveGeometry().
+    long   values[6] = { 0, 0, 0, 0, 1, 0 };
     bool   valid = false;
     wxFFile file;
 
@@ -1891,7 +2462,7 @@ void HOST_FRAME::loadGeometry()
         wxStringTokenizer tokens( text, wxS( " \t\r\n" ), wxTOKEN_STRTOK );
         int               count = 0;
 
-        while( tokens.HasMoreTokens() && count < 5 && tokens.GetNextToken().ToLong( &values[count] ) )
+        while( tokens.HasMoreTokens() && count < 6 && tokens.GetNextToken().ToLong( &values[count] ) )
             ++count;
 
         wxRect saved( values[0], values[1], values[2], values[3] );
@@ -1901,7 +2472,7 @@ void HOST_FRAME::loadGeometry()
         const wxPoint anchor = saved.GetPosition() + wxPoint( 40, 40 );
         const int     display = wxDisplay::GetFromPoint( anchor );
 
-        valid = count == 5 && saved.width >= 600 && saved.height >= 400 && display != wxNOT_FOUND
+        valid = count >= 5 && saved.width >= 600 && saved.height >= 400 && display != wxNOT_FOUND
                 && wxDisplay( (unsigned) display ).GetGeometry().Contains( anchor );
 
         if( valid )
@@ -1918,6 +2489,11 @@ void HOST_FRAME::loadGeometry()
 
     if( values[4] != 0 )
         Maximize( true );
+
+    // It was spread over side-by-side monitors when it was closed: again, once it is up
+    // (quietly, should those monitors not be there now).
+    if( valid && values[5] != 0 )
+        new DELAYED_CALL( 400, []() { setMonitorsSpanned( true, true ); } );
 }
 
 
@@ -1929,6 +2505,18 @@ void HOST_FRAME::saveGeometry()
     // The size to return to when the window is not maximised.
     wxRect rect = GetRect();
     wxFFile file;
+
+    // Spread over several monitors: the place it had before is the one to keep, and that
+    // it was spread.
+    wxString spanRestore;
+
+    if( wxGetEnv( SPAN_RESTORE_VARIABLE, &spanRestore ) && !spanRestore.IsEmpty() )
+    {
+        if( file.Open( geometryFile(), wxS( "w" ) ) )
+            file.Write( spanRestore.Trim().Trim( false ) + wxS( " 1\n" ) );
+
+        return;
+    }
 
     if( IsMaximized() )
     {
@@ -2048,9 +2636,22 @@ void HOST_FRAME::onContainerSize( wxSizeEvent& aEvent )
     // laying out the ones behind it as well makes the resizing stutter.  They are fitted
     // once the resizing pauses.
     if( wxTopLevelWindow* front = frontFrame() )
+    {
         EMBED::Fit( front, m_container, true );
+
+        // Both documents of a split are in sight.
+        std::optional<SPLIT> split = activeSplit();
+
+        if( split && m_frontDocument && inSplit( *split, *m_frontDocument ) )
+        {
+            if( wxTopLevelWindow* partner = dockedFrame( splitPartner( *split, *m_frontDocument ) ) )
+                EMBED::Fit( partner, m_container, true );
+        }
+    }
     else
+    {
         fitDocuments( true );
+    }
 
     m_settleTimer.StartOnce( RESIZE_SETTLE_MS );
     aEvent.Skip();
@@ -2060,6 +2661,108 @@ void HOST_FRAME::onContainerSize( wxSizeEvent& aEvent )
 void HOST_FRAME::onSettleTimer( wxTimerEvent& aEvent )
 {
     fitDocuments( true );
+}
+
+
+void HOST_FRAME::fitSplit()
+{
+    if( std::optional<SPLIT> split = activeSplit() )
+    {
+        for( DOCUMENT document : { split->first, split->second } )
+        {
+            if( wxTopLevelWindow* frame = dockedFrame( document ) )
+                EMBED::Fit( frame, m_container, false );
+        }
+    }
+}
+
+
+void HOST_FRAME::onContainerMouse( wxMouseEvent& aEvent )
+{
+    aEvent.Skip();
+
+    std::optional<SPLIT> split = activeSplit();
+
+    if( !split )
+    {
+        if( m_draggingSplit && m_container->HasCapture() )
+            m_container->ReleaseMouse();
+
+        m_draggingSplit = false;
+        m_container->SetCursor( wxNullCursor );
+        return;
+    }
+
+    wxRect first;
+    wxRect second;
+    wxRect bar;
+    splitAreas( *split, m_container->GetClientSize(), m_container->FromDIP( SPLIT_BAR_DIP ),
+                first, second, bar );
+
+    // A little more than the bar itself is easier to hit.
+    wxRect grip( bar );
+    grip.Inflate( split->stacked ? 0 : m_container->FromDIP( 2 ),
+                  split->stacked ? m_container->FromDIP( 2 ) : 0 );
+
+    const wxPoint position = aEvent.GetPosition();
+
+    if( aEvent.LeftDClick() && grip.Contains( position ) )
+    {
+        // Back to halves.
+        split->share = 0.5;
+        recordSplit( split );
+        fitDocuments( true );
+    }
+    else if( aEvent.LeftDown() && grip.Contains( position ) )
+    {
+        m_draggingSplit = true;
+
+        if( !m_container->HasCapture() )
+            m_container->CaptureMouse();
+    }
+    else if( aEvent.Dragging() && m_draggingSplit )
+    {
+        const wxSize size = m_container->GetClientSize();
+        const int    extent = split->stacked ? size.y : size.x;
+        const int    at = split->stacked ? position.y : position.x;
+
+        if( extent > 0 )
+        {
+            const double share = std::clamp( (double) at / extent, SPLIT_MIN_SHARE,
+                                             SPLIT_MAX_SHARE );
+
+            if( std::abs( share - split->share ) * extent >= 2.0 )
+            {
+                split->share = share;
+                recordSplit( split );
+                fitSplit();
+            }
+        }
+    }
+    else if( aEvent.LeftUp() && m_draggingSplit )
+    {
+        m_draggingSplit = false;
+
+        if( m_container->HasCapture() )
+            m_container->ReleaseMouse();
+
+        fitDocuments( true );
+    }
+
+    const bool overBar = m_draggingSplit || ( !aEvent.Leaving() && grip.Contains( position ) );
+
+    m_container->SetCursor( overBar ? wxCursor( split->stacked ? wxCURSOR_SIZENS : wxCURSOR_SIZEWE )
+                                    : wxNullCursor );
+}
+
+
+void HOST_FRAME::onContainerCaptureLost( wxMouseCaptureLostEvent& aEvent )
+{
+    if( m_draggingSplit )
+    {
+        m_draggingSplit = false;
+        fitDocuments( true );
+    }
 }
 
 
@@ -2101,6 +2804,30 @@ void HOST_FRAME::onPollTimer( wxTimerEvent& aEvent )
     std::optional<DOCUMENT> front;
     bool                    anyShown = false;
 
+    // Two documents shown at once, one of which has been closed or taken out of the
+    // window: the other one has the window to itself again.
+    if( recordedSplit() && !activeSplit() )
+    {
+        recordSplit( std::nullopt );
+        fitDocuments( true );
+    }
+
+    // Of the two, the one with the keyboard (it was clicked in) is the one in front.
+    if( std::optional<SPLIT> split = activeSplit() )
+    {
+        for( DOCUMENT document : { split->first, split->second } )
+        {
+            wxTopLevelWindow* frame = dockedFrame( document );
+
+            if( frame && EMBED::HasKeyboard( frame ) && !EMBED::IsFrontmost( frame, m_container ) )
+                EMBED::Raise( frame );
+        }
+    }
+
+    // A spread window that has been maximised is on one monitor again.
+    if( monitorsSpanned() && IsMaximized() )
+        wxUnsetEnv( SPAN_RESTORE_VARIABLE );
+
     for( const DOCUMENT_INFO& info : documentTable() )
     {
         wxTopLevelWindow* frame = dockedFrame( info.document );
@@ -2130,6 +2857,15 @@ void HOST_FRAME::onPollTimer( wxTimerEvent& aEvent )
     if( front != m_frontDocument )
     {
         // KiCad itself brings frames forward too (cross-probing, "switch to PCB editor").
+        // During a split such a document takes the place of the one worked in last.
+        std::optional<SPLIT> split = activeSplit();
+
+        if( split && front && !inSplit( *split, *front ) && splittable( *front ) )
+        {
+            takeSplitPlace( *front, m_frontDocument );
+            applySplitLayout( *front );
+        }
+
         m_frontDocument = front;
 
         if( front && IsActive() )
@@ -2946,7 +3682,7 @@ void DOCUMENT_AGENT::onFrameShowHosted( wxShowEvent& aEvent )
             host->Show();
 
         // A document that has just been opened is the one the user wants to see.
-        EMBED::Raise( m_frame );
+        raiseDocument( m_frame );
         CallAfter( [this]() { EMBED::Focus( m_frame ); } );
     }
 
@@ -4571,11 +5307,36 @@ void addQuickButtons( RIBBON* aRibbon, EDA_BASE_FRAME* aFrame, DOCUMENT aDocumen
             };
     aRibbon->AddQuickButton( shortcuts );
 
+    // One workspace window over side-by-side monitors, as one wide screen.  Last, at the
+    // right end of the row, below the window's own buttons.
+    auto addSpanButton = [&]()
+    {
+        if( !EMBED::Available() )
+            return;
+
+        RIBBON_QUICK_BUTTON span;
+        span.label = []() { return _( "Span" ); };
+        span.tooltip = _( "Spread the KiStudio window over the monitors beside this one that "
+                          "are the same (size, resolution, scaling), as one wide screen.  "
+                          "Click again to put it back" );
+        span.isActive = []() { return monitorsSpanned(); };
+        span.onClick =
+                []()
+                {
+                    // Once the click is over: it may have to say why it cannot.
+                    wxTheApp->CallAfter( []() { setMonitorsSpanned( !monitorsSpanned(), false ); } );
+                };
+        aRibbon->AddQuickButton( span );
+    };
+
     // Units and grid belong to the drawing editors.
     EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>( aFrame );
 
     if( !drawFrame )
+    {
+        addSpanButton();
         return;
+    }
 
     RIBBON_QUICK_BUTTON units;
     units.icon = BITMAPS::unit_mm;
@@ -4600,8 +5361,38 @@ void addQuickButtons( RIBBON* aRibbon, EDA_BASE_FRAME* aFrame, DOCUMENT aDocumen
     grid.tooltip = _( "Current grid; click to edit the grids" );
     grid.actionName = "common.Control.editGrids";
     aRibbon->AddQuickButton( grid );
+
+    addSpanButton();
 }
 } // namespace
+
+
+wxRect KISTUDIO::DocumentArea( wxTopLevelWindow* aFrame, wxWindow* aContainer )
+{
+    // Only the workspace window's documents are ever split; other containers (the 3D view
+    // in the PCB tab, docked dialogs) are filled.
+    if( !aFrame || !aContainer || aContainer->GetName() != HOST_CONTAINER_NAME )
+        return wxRect();
+
+    std::optional<SPLIT>    split = activeSplit();
+    std::optional<DOCUMENT> document = documentOf( aFrame );
+
+    if( !split || !document || !splittable( *document ) )
+        return wxRect();
+
+    wxRect first;
+    wxRect second;
+    wxRect bar;
+    splitAreas( *split, aContainer->GetClientSize(), aContainer->FromDIP( SPLIT_BAR_DIP ), first,
+                second, bar );
+
+    if( *document == split->second )
+        return second;
+
+    // The first of the two, and the documents waiting behind them: those must not reach
+    // under the bar between the two, or they would take the clicks that move it.
+    return first;
+}
 
 
 bool KISTUDIO::ShellEnabled()
@@ -4682,6 +5473,63 @@ RIBBON* KISTUDIO::AttachShell( EDA_BASE_FRAME* aFrame, wxAuiManager& aAuiManager
     }
 
     RIBBON* ribbon = new RIBBON( aFrame );
+
+    // The Projects pane can be closed with its close button; this brings it back.  On the
+    // Home page next to Zoom to Fit, which every editor has there.
+    if( aOptions.projectBrowser && panes )
+    {
+        RIBBON_CUSTOM_BUTTON projectsButton;
+        projectsButton.group = _( "View" );
+        projectsButton.label = _( "Projects Panel" );
+        projectsButton.help = _( "Show or hide the Projects panel: the files of the project, to "
+                                 "open them" );
+        projectsButton.icon = BITMAPS::project;
+        projectsButton.afterAction = "common.Control.zoomFitScreen";
+        projectsButton.isChecked =
+                [aFrame]()
+                {
+                    wxAuiManager* manager = wxAuiManager::GetManager( aFrame );
+                    return manager && manager->GetPane( wxS( "KiStudioProjects" ) ).IsShown();
+                };
+        projectsButton.onClick =
+                [aFrame]()
+                {
+                    wxAuiManager* manager = wxAuiManager::GetManager( aFrame );
+
+                    if( !manager )
+                        return;
+
+                    wxAuiPaneInfo& pane = manager->GetPane( wxS( "KiStudioProjects" ) );
+
+                    if( !pane.IsOk() )
+                        return;
+
+                    if( !pane.IsShown() && pane.IsDocked() )
+                    {
+                        // Back at the top of its column, above the panels that share it.
+                        wxAuiPaneInfoArray& panes = manager->GetAllPanes();
+
+                        for( size_t index = 0; index < panes.GetCount(); ++index )
+                        {
+                            wxAuiPaneInfo& other = panes.Item( index );
+
+                            if( other.window != pane.window && other.IsDocked()
+                                && other.dock_direction == pane.dock_direction
+                                && other.dock_layer == pane.dock_layer
+                                && other.dock_row == pane.dock_row )
+                            {
+                                other.dock_pos += 1;
+                            }
+                        }
+
+                        pane.dock_pos = 0;
+                    }
+
+                    pane.Show( !pane.IsShown() );
+                    manager->Update();
+                };
+        ribbon->AddCustomButton( projectsButton );
+    }
 
     for( const RIBBON_CUSTOM_BUTTON& button : aOptions.customButtons )
         ribbon->AddCustomButton( button );

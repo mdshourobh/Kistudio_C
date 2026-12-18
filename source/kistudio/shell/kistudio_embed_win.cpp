@@ -47,6 +47,7 @@
 #include <wx/msw/private.h>
 
 #include <commctrl.h>
+#include <dwmapi.h>
 #include <shobjidl.h>
 #include <propsys.h>
 #include <propkey.h>
@@ -55,6 +56,7 @@
 #include <shlobj.h>
 
 #pragma comment( lib, "comctl32.lib" )
+#pragma comment( lib, "dwmapi.lib" )
 #pragma comment( lib, "propsys.lib" )
 #pragma comment( lib, "shell32.lib" )
 
@@ -809,15 +811,61 @@ bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnounceP
     // The frame's rectangle, in the container's coordinates.
     ::MapWindowPoints( nullptr, container, reinterpret_cast<POINT*>( &current ), 2 );
 
-    if( current.left == 0 && current.top == 0 && current.right == client.right
-        && current.bottom == client.bottom )
+    // All of the container, or the part of it the workspace gives this frame.
+    RECT         target = client;
+    const wxRect area = DocumentArea( aFrame, aContainer );
+
+    if( !area.IsEmpty() )
+    {
+        target.left = std::max<LONG>( 0, area.x );
+        target.top = std::max<LONG>( 0, area.y );
+        target.right = std::min<LONG>( client.right, area.x + area.width );
+        target.bottom = std::min<LONG>( client.bottom, area.y + area.height );
+    }
+
+    if( target.right - target.left <= 1 || target.bottom - target.top <= 1 )
+        return false;
+
+    if( current.left == target.left && current.top == target.top
+        && current.right == target.right && current.bottom == target.bottom )
     {
         return false;
     }
 
-    ::SetWindowPos( frame, nullptr, 0, 0, client.right, client.bottom,
-                    SWP_NOZORDER | SWP_NOACTIVATE );
+    ::SetWindowPos( frame, nullptr, target.left, target.top, target.right - target.left,
+                    target.bottom - target.top, SWP_NOZORDER | SWP_NOACTIVATE );
     return true;
+}
+
+
+void EMBED::PlaceOver( wxTopLevelWindow* aWindow, const wxRect& aArea )
+{
+    HWND window = hwndOf( aWindow );
+
+    if( !window )
+        return;
+
+    // The invisible resize borders: how far the window's rectangle reaches past what DWM
+    // draws of it on each side.
+    RECT outer = {};
+    RECT seen = {};
+    LONG left = 0;
+    LONG top = 0;
+    LONG right = 0;
+    LONG bottom = 0;
+
+    if( ::GetWindowRect( window, &outer )
+        && SUCCEEDED( ::DwmGetWindowAttribute( window, DWMWA_EXTENDED_FRAME_BOUNDS, &seen,
+                                               sizeof( seen ) ) ) )
+    {
+        left = seen.left - outer.left;
+        top = seen.top - outer.top;
+        right = outer.right - seen.right;
+        bottom = outer.bottom - seen.bottom;
+    }
+
+    ::SetWindowPos( window, nullptr, aArea.x - left, aArea.y - top, aArea.width + left + right,
+                    aArea.height + top + bottom, SWP_NOZORDER | SWP_NOACTIVATE );
 }
 
 

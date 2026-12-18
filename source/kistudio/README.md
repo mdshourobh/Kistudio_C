@@ -125,6 +125,54 @@ opens it once the program is up).
 A shell button of a Home page can follow one of the page's actions in that action's group
 (`RIBBON_CUSTOM_BUTTON::afterAction`); that is how Open File sits next to Open Project.
 
+### Side panels: bringing them back
+
+A side panel closed with its close button comes back from the ribbon: the **Projects
+Panel** button on every editor's Home page (next to Zoom to Fit) for the Projects pane,
+which comes back at the top of its column,
+the **Design Panel** button (PCB editor, Home) for the Design panel, and KiCad's own
+**View > Panels** list for KiCad's panels (Hierarchy Navigator, Ctrl+H; Properties, which
+is the Inspector; Search; Net Navigator or Net Inspector; Appearance; Design Blocks). The
+search box finds all of them by name.
+
+### Two documents at once
+
+A tab's right-click menu has **Side by Side With** and **Above and Below With**, each
+listing the other documents that are open in the workspace window. The document whose
+tab was clicked goes on the left (or on top), the chosen one next to it (or below it).
+Each half is the whole editor, with its ribbon, its document tabs and its side panels.
+
+- The bar between the two moves the division (from 15 % to 85 %); a double-click on it
+  makes halves again.
+- While two documents are shown, a tab click or a shortcut that brings another document
+  takes the place of the half it came from (its tabs were used), or of the one in front.
+  A document KiCad brings forward itself (the symbol editor opened from the schematic,
+  cross-probing) takes the place of the half worked in last.
+- The menu of either of the two has **Swap Left and Right** (or Top and Bottom),
+  **Show Above and Below** (or Side by Side) and **Show Alone**, which gives the whole
+  window back to that document. Closing one of the two, or detaching it into a window of
+  its own, also ends the split.
+- How it is done: the platform code fits every frame to the area `DocumentArea()` gives
+  it: the whole container, or during a split the half of its document. The documents
+  waiting behind the two get the first half, so that none of them is under the bar. The split is kept in the
+  environment (`KISTUDIO_SPLIT`) like the other workspace state, for the code of every
+  module. It lasts while the program runs.
+
+### One window over two monitors
+
+**Span**, the last of the quick buttons at the right end of the ribbon's tab row,
+spreads the workspace window over the monitor it is on and the monitors beside it that
+are the same (same size, resolution and scaling, edge to edge in one row), as one wide
+screen: their work areas joined, as high as all of them allow (without the taskbar).
+Two such monitors then work like an ultrawide one, for instance with the schematic on one
+and the board on the other (see "Two documents at once"). Clicking Span again puts the
+window back where and how it was (maximised or not). It is lit while the window is
+spread. Where no such monitor stands beside the window's one, it says so and does
+nothing. On Windows the window's invisible resize borders are allowed for, so that what is
+seen of it covers the monitors exactly. A spread window that is maximised is on one
+monitor again; one closed while spread is spread again at the next start, when the
+monitors are there (`kistudio_workspace.txt` has a sixth number for it).
+
 ### Detaching, attaching and closing
 
 Every tab but Project carries two buttons, also available from the tab's context menu:
@@ -612,8 +660,12 @@ name (`shell/kistudio_brand.h`):
 - the workspace window is titled "<document> — <editor> — KiStudio" and carries the
   shell's icon; the project manager's page shows as "<project> — Project — KiStudio";
 - the About box is "About KiStudio ..." and gives the shell's version together with the
-  version of KiCad it is built on. KiCad's description, contributors and licence in that
-  box are KiCad's, unchanged;
+  version of KiCad it is built on, and under it whom to write to about KiStudio
+  (`KISTUDIO_CONTACT`, mdshourobh@gmail.com, a mail link) and where its sources are
+  (`KISTUDIO_PROJECT_URL`, https://github.com/mdshourobh/Kistudio_C). Its Donate button reads
+  "Donate to KiCad", and so does KiCad's Donate on the ribbon's Help page: both open
+  KiCad's donation page, as in KiCad; KiStudio takes no donations. KiCad's description, contributors and licence in that box are KiCad's,
+  unchanged, and KiStudio's maker is not added to them;
 - the first-run set-up welcomes to KiStudio, and says that the settings and libraries it
   sets up are KiCad's.
 

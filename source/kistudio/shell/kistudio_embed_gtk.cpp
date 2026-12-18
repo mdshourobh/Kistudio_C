@@ -993,9 +993,24 @@ bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnounceP
         && XGetGeometry( display, frameWindow, &root, &x, &y, &width, &height, &border, &depth )
         && containerWidth > 1 && containerHeight > 1 )
     {
-        if( x != 0 || y != 0 || width != containerWidth || height != containerHeight )
+        // All of the container, or the part of it the workspace gives this frame.
+        int          targetX = 0;
+        int          targetY = 0;
+        unsigned int targetWidth = containerWidth;
+        unsigned int targetHeight = containerHeight;
+        const wxRect area = DocumentArea( aFrame, aContainer );
+
+        if( !area.IsEmpty() && area.width > 1 && area.height > 1 )
         {
-            XMoveResizeWindow( display, frameWindow, 0, 0, containerWidth, containerHeight );
+            targetX = std::max( 0, area.x );
+            targetY = std::max( 0, area.y );
+            targetWidth = (unsigned int) std::min<int>( area.width, (int) containerWidth - targetX );
+            targetHeight = (unsigned int) std::min<int>( area.height, (int) containerHeight - targetY );
+        }
+
+        if( x != targetX || y != targetY || width != targetWidth || height != targetHeight )
+        {
+            XMoveResizeWindow( display, frameWindow, targetX, targetY, targetWidth, targetHeight );
             corrected = true;
         }
 
@@ -1024,10 +1039,10 @@ bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnounceP
             event.xconfigure.display = display;
             event.xconfigure.event = frameWindow;
             event.xconfigure.window = frameWindow;
-            event.xconfigure.x = rootX;
-            event.xconfigure.y = rootY;
-            event.xconfigure.width = (int) containerWidth;
-            event.xconfigure.height = (int) containerHeight;
+            event.xconfigure.x = rootX + targetX;
+            event.xconfigure.y = rootY + targetY;
+            event.xconfigure.width = (int) targetWidth;
+            event.xconfigure.height = (int) targetHeight;
             event.xconfigure.border_width = 0;
             event.xconfigure.above = 0;
             event.xconfigure.override_redirect = False;
@@ -1040,6 +1055,13 @@ bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnounceP
     gdk_x11_display_error_trap_pop_ignored( gdkDisplay );
 
     return corrected;
+}
+
+
+void EMBED::PlaceOver( wxTopLevelWindow* aWindow, const wxRect& aArea )
+{
+    if( aWindow )
+        aWindow->SetSize( aArea );
 }
 
 

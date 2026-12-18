@@ -80,6 +80,9 @@ bool debugEnabled()
 /// Registry name of KiCad's Refresh Plugins command: the plugin buttons go on its page.
 const char* const PLUGINS_RELOAD_ACTION = "common.API.pluginsReload";
 
+/// KiCad's Donate command, which opens KiCad's donation page.
+const char* const DONATE_ACTION = "common.SuiteControl.donate";
+
 /// How often (in state polls) the ribbon checks whether the plugin buttons changed.
 const int PLUGIN_POLL_TICKS = 3;
 
@@ -1407,10 +1410,19 @@ void RIBBON::buildMenuPage( const wxString& aTitle, wxMenu* aMenu )
             if( hotkey.IsEmpty() )
                 hotkey = hotkeyName( action );
 
-            bar->AddButton( entry.buttonId,
-                            labelWithHotkey( itemLabel( item ), hotkey ),
-                            iconFor( action, item ), labelWithHotkey( item->GetHelp(), hotkey ),
-                            kind );
+            wxString label = itemLabel( item );
+            wxString help = item->GetHelp();
+
+            // KiCad's Donate opens KiCad's donation page; KiStudio takes none.
+            if( action && action->GetName() == DONATE_ACTION )
+            {
+                label = _( "Donate to KiCad" );
+                help = _( "Donate to the KiCad project, on KiCad's website.  KiStudio itself "
+                          "takes no donations." );
+            }
+
+            bar->AddButton( entry.buttonId, labelWithHotkey( label, hotkey ),
+                            iconFor( action, item ), labelWithHotkey( help, hotkey ), kind );
         }
     }
 

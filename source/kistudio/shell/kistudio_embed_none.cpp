@@ -19,6 +19,8 @@
 
 #include "shell/kistudio_embed.h"
 
+#include <wx/toplevel.h>
+
 using namespace KISTUDIO;
 
 
@@ -92,6 +94,13 @@ bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnounceP
 
 void EMBED::Raise( wxTopLevelWindow* aFrame )
 {
+}
+
+
+void EMBED::PlaceOver( wxTopLevelWindow* aWindow, const wxRect& aArea )
+{
+    if( aWindow )
+        aWindow->SetSize( aArea );
 }
 
 

@@ -631,15 +631,61 @@ index 3326652b98..4b851bdafd 100644
      else if( aEvent.IsAction( &KICAD_MANAGER_ACTIONS::convertImage ) )
 diff --git a/kistudio/CHANGELOG.md b/kistudio/CHANGELOG.md
 new file mode 100644
-index 0000000000..3938cc31a5
+index 0000000000..9e77bdcadb
 --- /dev/null
 +++ b/kistudio/CHANGELOG.md
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,144 @@
 +# KiStudio changes
 +
 +The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux launcher,
 +the packages and the installers take it from there. Every delivered change raises it:
 +the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
++
++## 0.7.2
++
++All:
++- About box: KiStudio's line has its GitHub project next to the contact address:
++  "KiStudio: mdshourobh@gmail.com · github.com/mdshourobh/Kistudio_C", both links.
++
++## 0.7.1
++
++All:
++- The Projects pane comes back at the top of its column (it came back below the Design
++  panel).
++- The Donate button of the ribbon's Help page reads "Donate to KiCad" too.
++
++## 0.7.0
++
++All:
++- **Projects Panel** button on every editor's Home page (next to Zoom to Fit): the
++  Projects pane, once closed with its close button, could not be brought back.
++- About box: KiStudio's contact, mdshourobh@gmail.com, under the version line (apart
++  from KiCad's contributors). The Donate button now reads "Donate to KiCad"; it opens
++  KiCad's donation page, and KiStudio takes no donations.
++
++## 0.6.2
++
++All:
++- Two documents at once: the bar between them can be dragged (the documents waiting
++  behind the two reached under it and took the clicks).
++
++## 0.6.1
++
++All:
++- The right-click menu of the document tabs did nothing on Windows: Show, Detach, Close
++  and the new Side by Side / Above and Below commands were lost on the way (their menu
++  ids were too large for Windows' 16-bit command ids). They work now.
++
++## 0.6.0
++
++All:
++- **Two documents at once.** Right-click a tab: Side by Side With, or Above and Below
++  With, and another open document. Each half is the whole editor with its ribbon. The bar
++  between them moves the division (double-click: halves); Swap, turn and Show Alone are
++  in the same menu. Another document brought to the front takes the place of a half.
++- **Span**: a toggle at the right end of the ribbon's tab row spreads the KiStudio window
++  over side-by-side monitors that are the same (size, resolution, scaling), so that two
++  monitors are used like one ultrawide screen. Click again to put the window back.
 +
 +## 0.5.0
 +
@@ -1051,10 +1097,10 @@ index 0000000000..b550fdf6a0
 +endif()
 diff --git a/kistudio/README.md b/kistudio/README.md
 new file mode 100644
-index 0000000000..3cb0510bfc
+index 0000000000..fb871f6732
 --- /dev/null
 +++ b/kistudio/README.md
-@@ -0,0 +1,792 @@
+@@ -0,0 +1,844 @@
 +# KiStudio shell
 +
 +A thin layer on top of stock KiCad that gives its programs a ribbon interface and presents
@@ -1181,6 +1227,54 @@ index 0000000000..3cb0510bfc
 +
 +A shell button of a Home page can follow one of the page's actions in that action's group
 +(`RIBBON_CUSTOM_BUTTON::afterAction`); that is how Open File sits next to Open Project.
++
++### Side panels: bringing them back
++
++A side panel closed with its close button comes back from the ribbon: the **Projects
++Panel** button on every editor's Home page (next to Zoom to Fit) for the Projects pane,
++which comes back at the top of its column,
++the **Design Panel** button (PCB editor, Home) for the Design panel, and KiCad's own
++**View > Panels** list for KiCad's panels (Hierarchy Navigator, Ctrl+H; Properties, which
++is the Inspector; Search; Net Navigator or Net Inspector; Appearance; Design Blocks). The
++search box finds all of them by name.
++
++### Two documents at once
++
++A tab's right-click menu has **Side by Side With** and **Above and Below With**, each
++listing the other documents that are open in the workspace window. The document whose
++tab was clicked goes on the left (or on top), the chosen one next to it (or below it).
++Each half is the whole editor, with its ribbon, its document tabs and its side panels.
++
++- The bar between the two moves the division (from 15 % to 85 %); a double-click on it
++  makes halves again.
++- While two documents are shown, a tab click or a shortcut that brings another document
++  takes the place of the half it came from (its tabs were used), or of the one in front.
++  A document KiCad brings forward itself (the symbol editor opened from the schematic,
++  cross-probing) takes the place of the half worked in last.
++- The menu of either of the two has **Swap Left and Right** (or Top and Bottom),
++  **Show Above and Below** (or Side by Side) and **Show Alone**, which gives the whole
++  window back to that document. Closing one of the two, or detaching it into a window of
++  its own, also ends the split.
++- How it is done: the platform code fits every frame to the area `DocumentArea()` gives
++  it: the whole container, or during a split the half of its document. The documents
++  waiting behind the two get the first half, so that none of them is under the bar. The split is kept in the
++  environment (`KISTUDIO_SPLIT`) like the other workspace state, for the code of every
++  module. It lasts while the program runs.
++
++### One window over two monitors
++
++**Span**, the last of the quick buttons at the right end of the ribbon's tab row,
++spreads the workspace window over the monitor it is on and the monitors beside it that
++are the same (same size, resolution and scaling, edge to edge in one row), as one wide
++screen: their work areas joined, as high as all of them allow (without the taskbar).
++Two such monitors then work like an ultrawide one, for instance with the schematic on one
++and the board on the other (see "Two documents at once"). Clicking Span again puts the
++window back where and how it was (maximised or not). It is lit while the window is
++spread. Where no such monitor stands beside the window's one, it says so and does
++nothing. On Windows the window's invisible resize borders are allowed for, so that what is
++seen of it covers the monitors exactly. A spread window that is maximised is on one
++monitor again; one closed while spread is spread again at the next start, when the
++monitors are there (`kistudio_workspace.txt` has a sixth number for it).
 +
 +### Detaching, attaching and closing
 +
@@ -1669,8 +1763,12 @@ index 0000000000..3cb0510bfc
 +- the workspace window is titled "<document> — <editor> — KiStudio" and carries the
 +  shell's icon; the project manager's page shows as "<project> — Project — KiStudio";
 +- the About box is "About KiStudio ..." and gives the shell's version together with the
-+  version of KiCad it is built on. KiCad's description, contributors and licence in that
-+  box are KiCad's, unchanged;
++  version of KiCad it is built on, and under it whom to write to about KiStudio
++  (`KISTUDIO_CONTACT`, mdshourobh@gmail.com, a mail link) and where its sources are
++  (`KISTUDIO_PROJECT_URL`, https://github.com/mdshourobh/Kistudio_C). Its Donate button reads
++  "Donate to KiCad", and so does KiCad's Donate on the ribbon's Help page: both open
++  KiCad's donation page, as in KiCad; KiStudio takes no donations. KiCad's description, contributors and licence in that box are KiCad's,
++  unchanged, and KiStudio's maker is not added to them;
 +- the first-run set-up welcomes to KiStudio, and says that the settings and libraries it
 +  sets up are KiCad's.
 +
@@ -1849,11 +1947,11 @@ index 0000000000..3cb0510bfc
 +desktop's light/dark setting while running; translations of the new strings.
 diff --git a/kistudio/VERSION.txt b/kistudio/VERSION.txt
 new file mode 100644
-index 0000000000..8f0916f768
+index 0000000000..7486fdbc50
 --- /dev/null
 +++ b/kistudio/VERSION.txt
 @@ -0,0 +1 @@
-+0.5.0
++0.7.2
 diff --git a/kistudio/packaging/deb/build-deb.sh b/kistudio/packaging/deb/build-deb.sh
 new file mode 100755
 index 0000000000..3c0c9e2c1b
@@ -7311,10 +7409,10 @@ index 0000000000..ca3b10709d
 +exec "$kicad" "$@"
 diff --git a/kistudio/shell/kistudio_brand.h b/kistudio/shell/kistudio_brand.h
 new file mode 100644
-index 0000000000..141c617a47
+index 0000000000..be2de01adb
 --- /dev/null
 +++ b/kistudio/shell/kistudio_brand.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,252 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -7335,6 +7433,12 @@ index 0000000000..141c617a47
 +#ifndef KISTUDIO_BRAND_H
 +#define KISTUDIO_BRAND_H
 +
++#include <functional>
++
++#include <wx/button.h>
++#include <wx/hyperlink.h>
++#include <wx/intl.h>
++#include <wx/sizer.h>
 +#include <wx/stattext.h>
 +#include <wx/string.h>
 +#include <wx/toplevel.h>
@@ -7357,6 +7461,13 @@ index 0000000000..141c617a47
 +#include <kistudio_version.h> // KISTUDIO_VERSION, from kistudio/VERSION.txt
 +
 +#define KISTUDIO_NAME "KiStudio"
++
++/// Whom to write to about KiStudio.  It is KiStudio's own line in the About box; KiCad's
++/// developers and contributors are in that box's other tabs, as KiCad lists them.
++#define KISTUDIO_CONTACT "mdshourobh@gmail.com"
++
++/// Where KiStudio's sources are kept.
++#define KISTUDIO_PROJECT_URL "https://github.com/mdshourobh/Kistudio_C"
 +
 +namespace KISTUDIO
 +{
@@ -7382,9 +7493,10 @@ index 0000000000..141c617a47
 +/**
 + * The About box says what the program is called and what it is: the heading and the
 + * window title carry the shell's name, and the version line gives the shell's version
-+ * together with the version of KiCad it is built on.  The rest of the box (KiCad's
-+ * description, contributors and licence, and the version information to copy) is left as
-+ * KiCad wrote it.
++ * together with the version of KiCad it is built on.  Under it, on a line of its own, are
++ * whom to write to about KiStudio and where its sources are.  The Donate button says that it is for KiCad (it opens
++ * KiCad's donation page; KiStudio takes none).  The rest of the box (KiCad's description,
++ * contributors and licence, and the version information to copy) is left as KiCad wrote it.
 + */
 +inline void BrandAbout( wxTopLevelWindow* aDialog, wxStaticText* aHeading, wxStaticText* aVersion )
 +{
@@ -7408,6 +7520,93 @@ index 0000000000..141c617a47
 +
 +    if( aDialog )
 +        aDialog->SetTitle( Branded( aDialog->GetTitle() ) );
++
++    // KiStudio's line, under the version line: whom to write to, and where its sources are.
++    const wxString contactName = wxS( "KiStudioContact" );
++    wxSizer*       versionSizer = aVersion ? aVersion->GetContainingSizer() : nullptr;
++
++    if( versionSizer && !( aDialog && aDialog->FindWindow( contactName ) ) )
++    {
++        wxWindow*   parent = aVersion->GetParent();
++        wxBoxSizer* line = new wxBoxSizer( wxHORIZONTAL );
++
++        wxStaticText* name = new wxStaticText( parent, wxID_ANY, wxS( KISTUDIO_NAME ":" ) );
++
++        wxHyperlinkCtrl* mail = new wxHyperlinkCtrl( parent, wxID_ANY, wxS( KISTUDIO_CONTACT ),
++                                                     wxS( "mailto:" KISTUDIO_CONTACT ),
++                                                     wxDefaultPosition, wxDefaultSize,
++                                                     wxHL_DEFAULT_STYLE, contactName );
++        mail->SetToolTip( wxGetTranslation( wxS( "Write about KiStudio (its interface and this "
++                                                 "build) to its maker" ) ) );
++
++        wxStaticText* separator = new wxStaticText( parent, wxID_ANY, wxS( "\u00B7" ) );
++
++        wxString projectLabel = wxS( KISTUDIO_PROJECT_URL );
++        projectLabel.Replace( wxS( "https://" ), wxEmptyString );
++
++        wxHyperlinkCtrl* project = new wxHyperlinkCtrl( parent, wxID_ANY, projectLabel,
++                                                        wxS( KISTUDIO_PROJECT_URL ) );
++        project->SetToolTip( wxGetTranslation( wxS( "KiStudio's sources, releases and issues "
++                                                    "on GitHub" ) ) );
++
++        const int gap = parent->FromDIP( 5 );
++
++        line->Add( name, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap );
++        line->Add( mail, 0, wxALIGN_CENTER_VERTICAL );
++        line->Add( separator, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, gap );
++        line->Add( project, 0, wxALIGN_CENTER_VERTICAL );
++
++        int          flags = wxALL;
++        int          border = 0;
++        wxSizerItem* versionItem = versionSizer->GetItem( aVersion );
++
++        if( versionItem )
++        {
++            flags = versionItem->GetFlag();
++            border = versionItem->GetBorder();
++        }
++
++        // A sizer cannot grow sideways inside a vertical one: centring is all it takes.
++        flags &= ~wxEXPAND;
++
++        for( size_t index = 0; index < versionSizer->GetItemCount(); ++index )
++        {
++            if( versionSizer->GetItem( index )->GetWindow() == aVersion )
++            {
++                versionSizer->Insert( index + 1, line, 0, flags, border );
++                break;
++            }
++        }
++    }
++
++    // The Donate button opens KiCad's donation page: say so on it.
++    if( aDialog )
++    {
++        const wxString donate = wxGetTranslation( wxS( "Donate" ) );
++
++        std::function<void( wxWindow* )> relabel =
++                [&]( wxWindow* aParent )
++                {
++                    for( wxWindow* child : aParent->GetChildren() )
++                    {
++                        wxButton* button = dynamic_cast<wxButton*>( child );
++
++                        if( button && wxStripMenuCodes( button->GetLabel() ) == donate )
++                        {
++                            button->SetLabel( wxGetTranslation( wxS( "Donate to KiCad" ) ) );
++                            button->SetToolTip( wxGetTranslation(
++                                    wxS( "Donate to the KiCad project, on KiCad's website.  "
++                                         "KiStudio itself takes no donations." ) ) );
++                        }
++                        else
++                        {
++                            relabel( child );
++                        }
++                    }
++                };
++
++        relabel( aDialog );
++    }
 +}
 +
 +
@@ -8796,10 +8995,10 @@ index 0000000000..624df02314
 +#endif // KISTUDIO_DIALOG_DOCK_H
 diff --git a/kistudio/shell/kistudio_embed.h b/kistudio/shell/kistudio_embed.h
 new file mode 100644
-index 0000000000..00f8aa9df5
+index 0000000000..741fa4d2f0
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed.h
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,226 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -8831,6 +9030,13 @@ index 0000000000..00f8aa9df5
 +namespace KISTUDIO
 +{
 +struct PALETTE;
++
++/**
++ * Provided by the workspace: the part of aContainer, in its client coordinates, that an
++ * attached frame is to fill.  An empty rectangle means all of it, which is what every
++ * frame gets unless two documents are shown side by side or one above the other.
++ */
++wxRect DocumentArea( wxTopLevelWindow* aFrame, wxWindow* aContainer );
 +
 +/**
 + * Hosting KiCad's top-level frames inside another window.
@@ -8893,7 +9099,8 @@ index 0000000000..00f8aa9df5
 +
 +    bool IsAttached( wxTopLevelWindow* aFrame, wxWindow* aContainer );
 +
-+    /// Make an attached frame fill the container.  With aAnnouncePosition the frame is
++    /// Make an attached frame fill the container, or the part of it that DocumentArea()
++    /// gives it.  With aAnnouncePosition the frame is
 +    /// also told where it now is on the screen, which it needs to place its menus,
 +    /// tooltips and drop-downs; that is required after the workspace window has moved.
 +    /// Returns true when the frame's geometry had to be corrected.
@@ -8901,6 +9108,11 @@ index 0000000000..00f8aa9df5
 +
 +    /// Bring an attached frame in front of the other frames in the container.
 +    void Raise( wxTopLevelWindow* aFrame );
++
++    /// Give a top-level window the position and size that make what is seen of it cover
++    /// aArea (screen coordinates) exactly.  Windows draws a window's resize borders
++    /// outside the part that is seen; elsewhere this is SetSize().
++    void PlaceOver( wxTopLevelWindow* aWindow, const wxRect& aArea );
 +
 +    /// True when the frame is the front-most window of the container.
 +    bool IsFrontmost( wxTopLevelWindow* aFrame, wxWindow* aContainer );
@@ -9015,10 +9227,10 @@ index 0000000000..00f8aa9df5
 +#endif // KISTUDIO_EMBED_H
 diff --git a/kistudio/shell/kistudio_embed_gtk.cpp b/kistudio/shell/kistudio_embed_gtk.cpp
 new file mode 100644
-index 0000000000..3c2c3a5d05
+index 0000000000..6fd9a5e834
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed_gtk.cpp
-@@ -0,0 +1,1629 @@
+@@ -0,0 +1,1651 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -10014,9 +10226,24 @@ index 0000000000..3c2c3a5d05
 +        && XGetGeometry( display, frameWindow, &root, &x, &y, &width, &height, &border, &depth )
 +        && containerWidth > 1 && containerHeight > 1 )
 +    {
-+        if( x != 0 || y != 0 || width != containerWidth || height != containerHeight )
++        // All of the container, or the part of it the workspace gives this frame.
++        int          targetX = 0;
++        int          targetY = 0;
++        unsigned int targetWidth = containerWidth;
++        unsigned int targetHeight = containerHeight;
++        const wxRect area = DocumentArea( aFrame, aContainer );
++
++        if( !area.IsEmpty() && area.width > 1 && area.height > 1 )
 +        {
-+            XMoveResizeWindow( display, frameWindow, 0, 0, containerWidth, containerHeight );
++            targetX = std::max( 0, area.x );
++            targetY = std::max( 0, area.y );
++            targetWidth = (unsigned int) std::min<int>( area.width, (int) containerWidth - targetX );
++            targetHeight = (unsigned int) std::min<int>( area.height, (int) containerHeight - targetY );
++        }
++
++        if( x != targetX || y != targetY || width != targetWidth || height != targetHeight )
++        {
++            XMoveResizeWindow( display, frameWindow, targetX, targetY, targetWidth, targetHeight );
 +            corrected = true;
 +        }
 +
@@ -10045,10 +10272,10 @@ index 0000000000..3c2c3a5d05
 +            event.xconfigure.display = display;
 +            event.xconfigure.event = frameWindow;
 +            event.xconfigure.window = frameWindow;
-+            event.xconfigure.x = rootX;
-+            event.xconfigure.y = rootY;
-+            event.xconfigure.width = (int) containerWidth;
-+            event.xconfigure.height = (int) containerHeight;
++            event.xconfigure.x = rootX + targetX;
++            event.xconfigure.y = rootY + targetY;
++            event.xconfigure.width = (int) targetWidth;
++            event.xconfigure.height = (int) targetHeight;
 +            event.xconfigure.border_width = 0;
 +            event.xconfigure.above = 0;
 +            event.xconfigure.override_redirect = False;
@@ -10061,6 +10288,13 @@ index 0000000000..3c2c3a5d05
 +    gdk_x11_display_error_trap_pop_ignored( gdkDisplay );
 +
 +    return corrected;
++}
++
++
++void EMBED::PlaceOver( wxTopLevelWindow* aWindow, const wxRect& aArea )
++{
++    if( aWindow )
++        aWindow->SetSize( aArea );
 +}
 +
 +
@@ -10650,10 +10884,10 @@ index 0000000000..3c2c3a5d05
 +}
 diff --git a/kistudio/shell/kistudio_embed_none.cpp b/kistudio/shell/kistudio_embed_none.cpp
 new file mode 100644
-index 0000000000..24633d997b
+index 0000000000..d067ce6545
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed_none.cpp
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,203 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -10674,6 +10908,8 @@ index 0000000000..24633d997b
 +// Platforms without an implementation of frame hosting: the shell keeps the frames stacked.
 +
 +#include "shell/kistudio_embed.h"
++
++#include <wx/toplevel.h>
 +
 +using namespace KISTUDIO;
 +
@@ -10748,6 +10984,13 @@ index 0000000000..24633d997b
 +
 +void EMBED::Raise( wxTopLevelWindow* aFrame )
 +{
++}
++
++
++void EMBED::PlaceOver( wxTopLevelWindow* aWindow, const wxRect& aArea )
++{
++    if( aWindow )
++        aWindow->SetSize( aArea );
 +}
 +
 +
@@ -10850,10 +11093,10 @@ index 0000000000..24633d997b
 +}
 diff --git a/kistudio/shell/kistudio_embed_win.cpp b/kistudio/shell/kistudio_embed_win.cpp
 new file mode 100644
-index 0000000000..c312df2f30
+index 0000000000..f61dc5fb72
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed_win.cpp
-@@ -0,0 +1,1229 @@
+@@ -0,0 +1,1277 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -10903,6 +11146,7 @@ index 0000000000..c312df2f30
 +#include <wx/msw/private.h>
 +
 +#include <commctrl.h>
++#include <dwmapi.h>
 +#include <shobjidl.h>
 +#include <propsys.h>
 +#include <propkey.h>
@@ -10911,6 +11155,7 @@ index 0000000000..c312df2f30
 +#include <shlobj.h>
 +
 +#pragma comment( lib, "comctl32.lib" )
++#pragma comment( lib, "dwmapi.lib" )
 +#pragma comment( lib, "propsys.lib" )
 +#pragma comment( lib, "shell32.lib" )
 +
@@ -11665,15 +11910,61 @@ index 0000000000..c312df2f30
 +    // The frame's rectangle, in the container's coordinates.
 +    ::MapWindowPoints( nullptr, container, reinterpret_cast<POINT*>( &current ), 2 );
 +
-+    if( current.left == 0 && current.top == 0 && current.right == client.right
-+        && current.bottom == client.bottom )
++    // All of the container, or the part of it the workspace gives this frame.
++    RECT         target = client;
++    const wxRect area = DocumentArea( aFrame, aContainer );
++
++    if( !area.IsEmpty() )
++    {
++        target.left = std::max<LONG>( 0, area.x );
++        target.top = std::max<LONG>( 0, area.y );
++        target.right = std::min<LONG>( client.right, area.x + area.width );
++        target.bottom = std::min<LONG>( client.bottom, area.y + area.height );
++    }
++
++    if( target.right - target.left <= 1 || target.bottom - target.top <= 1 )
++        return false;
++
++    if( current.left == target.left && current.top == target.top
++        && current.right == target.right && current.bottom == target.bottom )
 +    {
 +        return false;
 +    }
 +
-+    ::SetWindowPos( frame, nullptr, 0, 0, client.right, client.bottom,
-+                    SWP_NOZORDER | SWP_NOACTIVATE );
++    ::SetWindowPos( frame, nullptr, target.left, target.top, target.right - target.left,
++                    target.bottom - target.top, SWP_NOZORDER | SWP_NOACTIVATE );
 +    return true;
++}
++
++
++void EMBED::PlaceOver( wxTopLevelWindow* aWindow, const wxRect& aArea )
++{
++    HWND window = hwndOf( aWindow );
++
++    if( !window )
++        return;
++
++    // The invisible resize borders: how far the window's rectangle reaches past what DWM
++    // draws of it on each side.
++    RECT outer = {};
++    RECT seen = {};
++    LONG left = 0;
++    LONG top = 0;
++    LONG right = 0;
++    LONG bottom = 0;
++
++    if( ::GetWindowRect( window, &outer )
++        && SUCCEEDED( ::DwmGetWindowAttribute( window, DWMWA_EXTENDED_FRAME_BOUNDS, &seen,
++                                               sizeof( seen ) ) ) )
++    {
++        left = seen.left - outer.left;
++        top = seen.top - outer.top;
++        right = outer.right - seen.right;
++        bottom = outer.bottom - seen.bottom;
++    }
++
++    ::SetWindowPos( window, nullptr, aArea.x - left, aArea.y - top, aArea.width + left + right,
++                    aArea.height + top + bottom, SWP_NOZORDER | SWP_NOACTIVATE );
 +}
 +
 +
@@ -12264,10 +12555,10 @@ index 0000000000..5545ffc169
 +#endif // KISTUDIO_INPUT_H
 diff --git a/kistudio/shell/kistudio_ribbon.cpp b/kistudio/shell/kistudio_ribbon.cpp
 new file mode 100644
-index 0000000000..5f97b32144
+index 0000000000..bc247f36c5
 --- /dev/null
 +++ b/kistudio/shell/kistudio_ribbon.cpp
-@@ -0,0 +1,1930 @@
+@@ -0,0 +1,1942 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -12349,6 +12640,9 @@ index 0000000000..5f97b32144
 +
 +/// Registry name of KiCad's Refresh Plugins command: the plugin buttons go on its page.
 +const char* const PLUGINS_RELOAD_ACTION = "common.API.pluginsReload";
++
++/// KiCad's Donate command, which opens KiCad's donation page.
++const char* const DONATE_ACTION = "common.SuiteControl.donate";
 +
 +/// How often (in state polls) the ribbon checks whether the plugin buttons changed.
 +const int PLUGIN_POLL_TICKS = 3;
@@ -13677,10 +13971,19 @@ index 0000000000..5f97b32144
 +            if( hotkey.IsEmpty() )
 +                hotkey = hotkeyName( action );
 +
-+            bar->AddButton( entry.buttonId,
-+                            labelWithHotkey( itemLabel( item ), hotkey ),
-+                            iconFor( action, item ), labelWithHotkey( item->GetHelp(), hotkey ),
-+                            kind );
++            wxString label = itemLabel( item );
++            wxString help = item->GetHelp();
++
++            // KiCad's Donate opens KiCad's donation page; KiStudio takes none.
++            if( action && action->GetName() == DONATE_ACTION )
++            {
++                label = _( "Donate to KiCad" );
++                help = _( "Donate to the KiCad project, on KiCad's website.  KiStudio itself "
++                          "takes no donations." );
++            }
++
++            bar->AddButton( entry.buttonId, labelWithHotkey( label, hotkey ),
++                            iconFor( action, item ), labelWithHotkey( help, hotkey ), kind );
 +        }
 +    }
 +
@@ -16667,10 +16970,10 @@ index 0000000000..6bb004e7f2
 +#endif // KISTUDIO_VIEW3D_H
 diff --git a/kistudio/shell/kistudio_workspace.cpp b/kistudio/shell/kistudio_workspace.cpp
 new file mode 100644
-index 0000000000..92400ee6ee
+index 0000000000..a8279586fd
 --- /dev/null
 +++ b/kistudio/shell/kistudio_workspace.cpp
-@@ -0,0 +1,5209 @@
+@@ -0,0 +1,6057 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -16701,7 +17004,9 @@ index 0000000000..92400ee6ee
 +#include <config.h>
 +#include <algorithm>
 +#include <cstdlib>
++#include <cmath>
 +#include <functional>
++#include <limits>
 +#include <map>
 +#include <optional>
 +#include <typeinfo>
@@ -16840,10 +17145,22 @@ index 0000000000..92400ee6ee
 +// The Projects pane's column on the left, outside the editor's tool bars.
 +const int PROJECTS_LAYER = 9;
 +
-+// Menu ids of a tab's context menu (only used inside one popup).
-+const int MENU_SHOW = wxID_HIGHEST + 27601;
-+const int MENU_TOGGLE_DOCK = wxID_HIGHEST + 27602;
-+const int MENU_CLOSE = wxID_HIGHEST + 27603;
++// Menu ids of a tab's context menu (only used inside one popup).  They must stay below
++// 32768: Windows hands a menu command's id over in 16 bits, which wxWidgets reads as a
++// signed number, so a larger id comes back negative and the command is lost.
++const int MENU_SHOW = wxID_HIGHEST + 17601;
++const int MENU_TOGGLE_DOCK = wxID_HIGHEST + 17602;
++const int MENU_CLOSE = wxID_HIGHEST + 17603;
++
++// Showing two documents at once: one id per document of the table for each arrangement.
++const int MENU_SPLIT_SIDE = wxID_HIGHEST + 17610;
++const int MENU_SPLIT_STACKED = wxID_HIGHEST + 17630;
++const int MENU_SPLIT_SWAP = wxID_HIGHEST + 17650;
++const int MENU_SPLIT_TURN = wxID_HIGHEST + 17651;
++const int MENU_SPLIT_END = wxID_HIGHEST + 17652;
++
++static_assert( wxID_HIGHEST + 17652 < 32768, "menu ids must fit a signed 16-bit number" );
++const int MENU_SPLIT_RANGE = 20;
 +
 +struct DOCUMENT_INFO
 +{
@@ -17159,6 +17476,429 @@ index 0000000000..92400ee6ee
 +    wxTopLevelWindow* frame = findFrame( aDocument );
 +
 +    return isOpen( frame ) && !isUndocked( aDocument ) ? frame : nullptr;
++}
++
++
++// ---------------------------------------------------------------------------------------
++// Two documents at once: side by side, or one above the other, in the workspace window
++// ---------------------------------------------------------------------------------------
++
++// "side|<first>|<second>|<share>" or "stacked|<first>|<second>|<share>" while two
++// documents share the workspace window; <first> is on the left (or on top) and <share>
++// is the part of the window it has.  In the environment, for the code of every frame.
++const wxString SPLIT_VARIABLE = wxS( "KISTUDIO_SPLIT" );
++
++const double SPLIT_MIN_SHARE = 0.15;
++const double SPLIT_MAX_SHARE = 0.85;
++
++/// Width of the bar between the two documents, which moves the division.
++const int SPLIT_BAR_DIP = 6;
++
++struct SPLIT
++{
++    bool     stacked = false;              ///< one above the other; side by side otherwise
++    DOCUMENT first = DOCUMENT::SCHEMATIC;  ///< on the left, or on top
++    DOCUMENT second = DOCUMENT::PCB;       ///< on the right, or below
++    double   share = 0.5;                  ///< part of the window the first one has
++};
++
++
++std::optional<DOCUMENT> documentWithKey( const wxString& aKey )
++{
++    for( const DOCUMENT_INFO& info : documentTable() )
++    {
++        if( info.key == aKey )
++            return info.document;
++    }
++
++    return std::nullopt;
++}
++
++
++/// The split as it was asked for, whether or not both documents are still there.
++std::optional<SPLIT> recordedSplit()
++{
++    wxString value;
++
++    if( !wxGetEnv( SPLIT_VARIABLE, &value ) || value.IsEmpty() )
++        return std::nullopt;
++
++    const wxArrayString     parts = wxSplit( value, '|' );
++    std::optional<DOCUMENT> first;
++    std::optional<DOCUMENT> second;
++    double                  share = 0.5;
++
++    if( parts.size() == 4 )
++    {
++        first = documentWithKey( parts[1] );
++        second = documentWithKey( parts[2] );
++    }
++
++    if( !first || !second || *first == *second || !parts[3].ToCDouble( &share ) )
++        return std::nullopt;
++
++    SPLIT split;
++    split.stacked = parts[0] == wxS( "stacked" );
++    split.first = *first;
++    split.second = *second;
++    split.share = std::clamp( share, SPLIT_MIN_SHARE, SPLIT_MAX_SHARE );
++    return split;
++}
++
++
++void recordSplit( const std::optional<SPLIT>& aSplit )
++{
++    if( !aSplit )
++    {
++        wxUnsetEnv( SPLIT_VARIABLE );
++        return;
++    }
++
++    wxSetEnv( SPLIT_VARIABLE,
++              wxString( aSplit->stacked ? wxS( "stacked" ) : wxS( "side" ) ) + wxS( "|" )
++                      + documentInfo( aSplit->first ).key + wxS( "|" )
++                      + documentInfo( aSplit->second ).key + wxS( "|" )
++                      + wxString::FromCDouble( aSplit->share, 4 ) );
++}
++
++
++/// The split in effect: both of its documents open and inside the workspace window.
++std::optional<SPLIT> activeSplit()
++{
++    std::optional<SPLIT> split = recordedSplit();
++
++    if( !split || !findTopLevel( HOST_FRAME_NAME ) || !dockedFrame( split->first )
++        || !dockedFrame( split->second ) )
++    {
++        return std::nullopt;
++    }
++
++    return split;
++}
++
++
++bool inSplit( const SPLIT& aSplit, DOCUMENT aDocument )
++{
++    return aDocument == aSplit.first || aDocument == aSplit.second;
++}
++
++
++DOCUMENT splitPartner( const SPLIT& aSplit, DOCUMENT aDocument )
++{
++    return aDocument == aSplit.first ? aSplit.second : aSplit.first;
++}
++
++
++/// Whether a document can be one of two shown at once: the plugin manager is a dialog.
++bool splittable( DOCUMENT aDocument )
++{
++    return aDocument != DOCUMENT::PLUGINS;
++}
++
++
++/// The parts of the workspace window's container the two documents fill, and the bar
++/// between them.
++void splitAreas( const SPLIT& aSplit, const wxSize& aSize, int aBar, wxRect& aFirst,
++                 wxRect& aSecond, wxRect& aBarArea )
++{
++    const int extent = aSplit.stacked ? aSize.y : aSize.x;
++    const int room = std::max( 2, extent - aBar );
++    const int firstExtent = std::clamp( (int) std::lround( room * aSplit.share ), 1, room - 1 );
++    const int secondStart = firstExtent + aBar;
++    const int secondExtent = std::max( 1, extent - secondStart );
++
++    if( aSplit.stacked )
++    {
++        aFirst = wxRect( 0, 0, aSize.x, firstExtent );
++        aBarArea = wxRect( 0, firstExtent, aSize.x, aBar );
++        aSecond = wxRect( 0, secondStart, aSize.x, secondExtent );
++    }
++    else
++    {
++        aFirst = wxRect( 0, 0, firstExtent, aSize.y );
++        aBarArea = wxRect( firstExtent, 0, aBar, aSize.y );
++        aSecond = wxRect( secondStart, 0, secondExtent, aSize.y );
++    }
++}
++
++
++/// Give every document of the workspace window its place: all of the window, or its half
++/// of it during a split.  The two documents of a split come to the front, aOnTop (when it
++/// is one of them) last, with the keyboard.
++void applySplitLayout( std::optional<DOCUMENT> aOnTop = std::nullopt )
++{
++    wxTopLevelWindow* host = findTopLevel( HOST_FRAME_NAME );
++    wxWindow* container = host ? wxWindow::FindWindowByName( HOST_CONTAINER_NAME, host ) : nullptr;
++
++    if( !container )
++        return;
++
++    for( const DOCUMENT_INFO& info : documentTable() )
++    {
++        wxTopLevelWindow* frame = dockedFrame( info.document );
++
++        if( frame && EMBED::IsAttached( frame, container ) )
++            EMBED::Fit( frame, container, true );
++    }
++
++    std::optional<SPLIT> split = activeSplit();
++
++    if( !split )
++        return;
++
++    const DOCUMENT    top = aOnTop && inSplit( *split, *aOnTop ) ? *aOnTop : split->first;
++    wxTopLevelWindow* partner = dockedFrame( splitPartner( *split, top ) );
++    wxTopLevelWindow* topFrame = dockedFrame( top );
++
++    if( partner )
++        EMBED::Raise( partner );
++
++    if( topFrame )
++    {
++        EMBED::Raise( topFrame );
++        EMBED::Focus( topFrame );
++    }
++}
++
++
++/// Bring a document of the workspace window to the front.  During a split the other
++/// document comes forward with it, so that both stay in sight.
++void raiseDocument( wxTopLevelWindow* aFrame )
++{
++    if( !aFrame )
++        return;
++
++    std::optional<SPLIT>    split = activeSplit();
++    std::optional<DOCUMENT> document = documentOf( aFrame );
++
++    if( split && document && inSplit( *split, *document ) )
++    {
++        if( wxTopLevelWindow* partner = dockedFrame( splitPartner( *split, *document ) ) )
++            EMBED::Raise( partner );
++    }
++
++    EMBED::Raise( aFrame );
++}
++
++
++/// Show two documents at once: aFirst on the left (or on top), aSecond beside (or below) it.
++void splitDocuments( DOCUMENT aFirst, DOCUMENT aSecond, bool aStacked )
++{
++    SPLIT split;
++    split.first = aFirst;
++    split.second = aSecond;
++    split.stacked = aStacked;
++
++    // The division stays where it was put for this arrangement.
++    if( std::optional<SPLIT> earlier = recordedSplit(); earlier && earlier->stacked == aStacked )
++        split.share = earlier->share;
++
++    recordSplit( split );
++    applySplitLayout( aFirst );
++}
++
++
++/// One document again in the whole window: aKeep in front.
++void endSplit( std::optional<DOCUMENT> aKeep )
++{
++    recordSplit( std::nullopt );
++    applySplitLayout();
++
++    if( wxTopLevelWindow* frame = aKeep ? dockedFrame( *aKeep ) : nullptr )
++    {
++        EMBED::Raise( frame );
++        EMBED::Focus( frame );
++    }
++}
++
++
++/// During a split, a document that comes to the front takes the place of one of the two:
++/// of aReplaced when that is one of them, otherwise of the second.  It has to be open in
++/// the workspace window.
++void takeSplitPlace( DOCUMENT aDocument, std::optional<DOCUMENT> aReplaced )
++{
++    std::optional<SPLIT> split = activeSplit();
++
++    if( !split || inSplit( *split, aDocument ) || !splittable( aDocument )
++        || !dockedFrame( aDocument ) )
++    {
++        return;
++    }
++
++    const DOCUMENT replaced = aReplaced && inSplit( *split, *aReplaced ) ? *aReplaced
++                                                                         : split->second;
++
++    if( replaced == split->first )
++        split->first = aDocument;
++    else
++        split->second = aDocument;
++
++    recordSplit( split );
++}
++
++
++// ---------------------------------------------------------------------------------------
++// One workspace window over monitors that stand side by side
++// ---------------------------------------------------------------------------------------
++
++// While the workspace window is spread over several monitors: where it was before,
++// "x y width height maximized", to go back to.
++const wxString SPAN_RESTORE_VARIABLE = wxS( "KISTUDIO_SPAN_RESTORE" );
++
++
++/// The monitor a window is on together with the monitors in a row with it, edge to edge,
++/// that are the same as it: the same size, resolution and scaling.  The area is their
++/// work areas joined (as high as all of them allow, without the taskbar).  Empty when no
++/// such monitor stands beside it.
++wxRect spanArea( wxWindow* aWindow )
++{
++    const unsigned count = wxDisplay::GetCount();
++
++    if( count < 2 || !aWindow )
++        return wxRect();
++
++    int own = wxDisplay::GetFromWindow( aWindow );
++
++    if( own == wxNOT_FOUND )
++        own = 0;
++
++    const wxDisplay base( (unsigned) own );
++    const wxRect    baseGeometry = base.GetGeometry();
++    const double    baseScale = base.GetScaleFactor();
++
++    auto same = [&]( const wxDisplay& aOther )
++    {
++        const wxRect geometry = aOther.GetGeometry();
++
++        return geometry.width == baseGeometry.width && geometry.height == baseGeometry.height
++               && geometry.y == baseGeometry.y
++               && std::abs( aOther.GetScaleFactor() - baseScale ) < 0.01;
++    };
++
++    // From the window's monitor to the left and to the right, as long as the next one
++    // touches the last and is the same.
++    std::vector<unsigned> row = { (unsigned) own };
++
++    for( int direction : { -1, 1 } )
++    {
++        wxRect edge = baseGeometry;
++        bool   found = true;
++
++        while( found )
++        {
++            found = false;
++
++            for( unsigned index = 0; index < count; ++index )
++            {
++                if( std::find( row.begin(), row.end(), index ) != row.end() )
++                    continue;
++
++                const wxDisplay other( index );
++                const wxRect    geometry = other.GetGeometry();
++                const bool      touches = direction < 0 ? geometry.GetRight() + 1 == edge.x
++                                                        : geometry.x == edge.GetRight() + 1;
++
++                if( touches && same( other ) )
++                {
++                    row.push_back( index );
++                    edge = geometry;
++                    found = true;
++                    break;
++                }
++            }
++        }
++    }
++
++    if( row.size() < 2 )
++        return wxRect();
++
++    int left = std::numeric_limits<int>::max();
++    int top = std::numeric_limits<int>::min();
++    int right = std::numeric_limits<int>::min();
++    int bottom = std::numeric_limits<int>::max();
++
++    for( unsigned index : row )
++    {
++        const wxRect work = wxDisplay( index ).GetClientArea();
++
++        left = std::min( left, work.x );
++        top = std::max( top, work.y );
++        right = std::max( right, work.GetRight() );
++        bottom = std::min( bottom, work.GetBottom() );
++    }
++
++    if( right <= left || bottom <= top )
++        return wxRect();
++
++    return wxRect( wxPoint( left, top ), wxPoint( right, bottom ) );
++}
++
++
++bool monitorsSpanned()
++{
++    wxString value;
++
++    return wxGetEnv( SPAN_RESTORE_VARIABLE, &value ) && !value.IsEmpty();
++}
++
++
++/// Spread the workspace window over the monitors beside the one it is on, as one wide
++/// screen, or put it back where it was.  aQuiet: say nothing when it cannot be spread.
++void setMonitorsSpanned( bool aSpan, bool aQuiet )
++{
++    wxTopLevelWindow* host = findTopLevel( HOST_FRAME_NAME );
++
++    if( !host || aSpan == monitorsSpanned() )
++        return;
++
++    if( aSpan )
++    {
++        const wxRect area = spanArea( host );
++
++        if( area.IsEmpty() )
++        {
++            if( !aQuiet )
++            {
++                wxMessageBox( _( "The workspace can be spread over monitors that stand side by "
++                                 "side and are the same: the same size, resolution and "
++                                 "scaling.\n\nNo such monitor was found next to the one the "
++                                 "window is on." ),
++                              wxS( KISTUDIO_NAME ), wxOK | wxICON_INFORMATION, host );
++            }
++
++            return;
++        }
++
++        const bool maximized = host->IsMaximized();
++
++        if( maximized )
++            host->Maximize( false );
++
++        const wxRect normal = host->GetRect();
++
++        wxSetEnv( SPAN_RESTORE_VARIABLE,
++                  wxString::Format( wxS( "%d %d %d %d %d" ), normal.x, normal.y, normal.width,
++                                    normal.height, maximized ? 1 : 0 ) );
++        EMBED::PlaceOver( host, area );
++        return;
++    }
++
++    wxString value;
++    wxGetEnv( SPAN_RESTORE_VARIABLE, &value );
++    wxUnsetEnv( SPAN_RESTORE_VARIABLE );
++
++    wxStringTokenizer tokens( value, wxS( " " ), wxTOKEN_STRTOK );
++    long              values[5] = { 0, 0, 0, 0, 0 };
++    int               read = 0;
++
++    while( tokens.HasMoreTokens() && read < 5 && tokens.GetNextToken().ToLong( &values[read] ) )
++        ++read;
++
++    if( read == 5 && values[2] > 0 && values[3] > 0 )
++        host->SetSize( wxRect( values[0], values[1], values[2], values[3] ) );
++
++    if( read == 5 && values[4] != 0 )
++        host->Maximize( true );
 +}
 +
 +
@@ -17589,8 +18329,26 @@ index 0000000000..92400ee6ee
 +            if( !EMBED::IsAttached( target, container ) )
 +                EMBED::Attach( target, container );
 +
-+            EMBED::Fit( target, container, false );
-+            EMBED::Raise( target );
++            std::optional<SPLIT> split = activeSplit();
++
++            if( split && !inSplit( *split, aDocument ) && splittable( aDocument ) )
++            {
++                // Two documents are shown: this one takes the place of the one it was asked
++                // for from (its tabs were used), or of the one in front.
++                std::optional<DOCUMENT> replaced = documentOf( aFrom );
++                wxString                front;
++
++                if( !replaced && wxGetEnv( FRONT_DOCUMENT_VARIABLE, &front ) )
++                    replaced = documentWithKey( front );
++
++                takeSplitPlace( aDocument, replaced );
++                applySplitLayout( aDocument );
++            }
++            else
++            {
++                EMBED::Fit( target, container, false );
++                raiseDocument( target );
++            }
 +
 +            if( host->IsIconized() )
 +                host->Iconize( false );
@@ -17764,7 +18522,8 @@ index 0000000000..92400ee6ee
 +        {
 +            setUndockedFlag( aDocument, false );
 +            EMBED::Attach( target, findContainer() );
-+            EMBED::Raise( target );
++            EMBED::Fit( target, findContainer(), true );
++            raiseDocument( target );
 +            host->Raise();
 +            EMBED::Focus( target );
 +        }
@@ -18314,21 +19073,121 @@ index 0000000000..92400ee6ee
 +    {
 +        menu.Append( MENU_TOGGLE_DOCK, undocked ? _( "Attach to Workspace" )
 +                                                : _( "Detach into Own Window" ) );
++    }
++
++    // Two documents at once, in the workspace window.
++    std::vector<wxMenu*>       submenus;
++    const std::optional<SPLIT> split = activeSplit();
++
++    if( aTab.open && !undocked && findHost() && splittable( document ) && !m_modal )
++    {
++        wxMenu* side = new wxMenu();
++        wxMenu* stacked = new wxMenu();
++
++        for( size_t index = 0; index < documentTable().size() && (int) index < MENU_SPLIT_RANGE;
++             ++index )
++        {
++            const DOCUMENT other = documentTable()[index].document;
++
++            if( other == document || !splittable( other ) || !dockedFrame( other ) )
++                continue;
++
++            side->Append( MENU_SPLIT_SIDE + (int) index, documentLabel( other ) );
++            stacked->Append( MENU_SPLIT_STACKED + (int) index, documentLabel( other ) );
++        }
++
++        if( side->GetMenuItemCount() > 0 )
++        {
++            menu.AppendSeparator();
++            menu.AppendSubMenu( side, _( "Side by Side With" ),
++                                _( "Show this document on the left and the chosen one on "
++                                   "the right" ) );
++            menu.AppendSubMenu( stacked, _( "Above and Below With" ),
++                                _( "Show this document on top and the chosen one below it" ) );
++            submenus = { side, stacked };
++        }
++        else
++        {
++            delete side;
++            delete stacked;
++        }
++
++        if( split && inSplit( *split, document ) )
++        {
++            if( submenus.empty() )
++                menu.AppendSeparator();
++
++            menu.Append( MENU_SPLIT_SWAP, split->stacked ? _( "Swap Top and Bottom" )
++                                                         : _( "Swap Left and Right" ) );
++            menu.Append( MENU_SPLIT_TURN, split->stacked ? _( "Show Side by Side" )
++                                                         : _( "Show Above and Below" ) );
++            menu.Append( MENU_SPLIT_END, _( "Show Alone" ) );
++        }
++    }
++
++    if( aTab.open && info.closable )
++    {
 +        menu.AppendSeparator();
 +        menu.Append( MENU_CLOSE, _( "Close" ) );
 +    }
 +
-+    menu.Bind( wxEVT_MENU,
-+               [requester, document, undocked]( wxCommandEvent& aMenuEvent )
-+               {
-+                   switch( aMenuEvent.GetId() )
-+                   {
-+                   case MENU_SHOW:        activateDocument( requester, document );       break;
-+                   case MENU_TOGGLE_DOCK: setDocumentUndocked( document, !undocked );    break;
-+                   case MENU_CLOSE:       closeDocument( document );                     break;
-+                   default:               aMenuEvent.Skip();                             break;
-+                   }
-+               } );
++    auto handler =
++            [requester, document, undocked]( wxCommandEvent& aMenuEvent )
++            {
++                const int id = aMenuEvent.GetId();
++
++                if( id >= MENU_SPLIT_SIDE && id < MENU_SPLIT_SIDE + MENU_SPLIT_RANGE )
++                {
++                    splitDocuments( document, documentTable()[id - MENU_SPLIT_SIDE].document,
++                                    false );
++                    return;
++                }
++
++                if( id >= MENU_SPLIT_STACKED && id < MENU_SPLIT_STACKED + MENU_SPLIT_RANGE )
++                {
++                    splitDocuments( document, documentTable()[id - MENU_SPLIT_STACKED].document,
++                                    true );
++                    return;
++                }
++
++                std::optional<SPLIT> current = activeSplit();
++
++                switch( id )
++                {
++                case MENU_SHOW:        activateDocument( requester, document );       break;
++                case MENU_TOGGLE_DOCK: setDocumentUndocked( document, !undocked );    break;
++                case MENU_CLOSE:       closeDocument( document );                     break;
++
++                case MENU_SPLIT_SWAP:
++                    if( current )
++                    {
++                        std::swap( current->first, current->second );
++                        current->share = 1.0 - current->share;
++                        recordSplit( current );
++                        applySplitLayout( document );
++                    }
++
++                    break;
++
++                case MENU_SPLIT_TURN:
++                    if( current )
++                    {
++                        current->stacked = !current->stacked;
++                        recordSplit( current );
++                        applySplitLayout( document );
++                    }
++
++                    break;
++
++                case MENU_SPLIT_END:   endSplit( document );                          break;
++                default:               aMenuEvent.Skip();                             break;
++                }
++            };
++
++    menu.Bind( wxEVT_MENU, handler );
++
++    for( wxMenu* submenu : submenus )
++        submenu->Bind( wxEVT_MENU, handler );
 +
 +    PopupMenu( &menu );
 +    refreshStates();
@@ -18438,12 +19297,16 @@ index 0000000000..92400ee6ee
 +    void onPollTimer( wxTimerEvent& aEvent );
 +    void onSettleTimer( wxTimerEvent& aEvent );
 +    void onOwnerDestroy( wxWindowDestroyEvent& aEvent );
++    void onContainerMouse( wxMouseEvent& aEvent );
++    void onContainerCaptureLost( wxMouseCaptureLostEvent& aEvent );
++    void fitSplit();
 +
 +    wxTopLevelWindow*       m_owner;
 +    wxPanel*                m_container;
 +    wxTimer                 m_pollTimer;
 +    wxTimer                 m_settleTimer;   ///< runs out when resizing has paused
 +    std::optional<DOCUMENT> m_frontDocument;
++    bool                    m_draggingSplit; ///< the bar between two documents is being moved
 +};
 +
 +
@@ -18486,7 +19349,8 @@ index 0000000000..92400ee6ee
 +        wxFrame( nullptr, wxID_ANY, wxS( "KiStudio" ), wxDefaultPosition, wxDefaultSize,
 +                 wxDEFAULT_FRAME_STYLE, HOST_FRAME_NAME ),
 +        m_owner( aOwner ),
-+        m_container( nullptr )
++        m_container( nullptr ),
++        m_draggingSplit( false )
 +{
 +    const PALETTE& palette = Theme();
 +
@@ -18521,6 +19385,16 @@ index 0000000000..92400ee6ee
 +    Bind( wxEVT_CHAR_HOOK, &HOST_FRAME::onCharHook, this );
 +    m_container->Bind( wxEVT_SIZE, &HOST_FRAME::onContainerSize, this );
 +
++    // The bar between two documents shown at once is the container itself, showing
++    // through the gap the frames leave.
++    for( const wxEventTypeTag<wxMouseEvent>& type :
++         { wxEVT_LEFT_DOWN, wxEVT_LEFT_UP, wxEVT_LEFT_DCLICK, wxEVT_MOTION, wxEVT_LEAVE_WINDOW } )
++    {
++        m_container->Bind( type, &HOST_FRAME::onContainerMouse, this );
++    }
++
++    m_container->Bind( wxEVT_MOUSE_CAPTURE_LOST, &HOST_FRAME::onContainerCaptureLost, this );
++
 +    m_pollTimer.SetOwner( this );
 +    Bind( wxEVT_TIMER, &HOST_FRAME::onPollTimer, this, m_pollTimer.GetId() );
 +    m_pollTimer.Start( HOST_POLL_INTERVAL_MS );
@@ -18551,8 +19425,8 @@ index 0000000000..92400ee6ee
 +
 +void HOST_FRAME::loadGeometry()
 +{
-+    // "x y width height maximized", written by saveGeometry().
-+    long   values[5] = { 0, 0, 0, 0, 1 };
++    // "x y width height maximized [spread]", written by saveGeometry().
++    long   values[6] = { 0, 0, 0, 0, 1, 0 };
 +    bool   valid = false;
 +    wxFFile file;
 +
@@ -18564,7 +19438,7 @@ index 0000000000..92400ee6ee
 +        wxStringTokenizer tokens( text, wxS( " \t\r\n" ), wxTOKEN_STRTOK );
 +        int               count = 0;
 +
-+        while( tokens.HasMoreTokens() && count < 5 && tokens.GetNextToken().ToLong( &values[count] ) )
++        while( tokens.HasMoreTokens() && count < 6 && tokens.GetNextToken().ToLong( &values[count] ) )
 +            ++count;
 +
 +        wxRect saved( values[0], values[1], values[2], values[3] );
@@ -18574,7 +19448,7 @@ index 0000000000..92400ee6ee
 +        const wxPoint anchor = saved.GetPosition() + wxPoint( 40, 40 );
 +        const int     display = wxDisplay::GetFromPoint( anchor );
 +
-+        valid = count == 5 && saved.width >= 600 && saved.height >= 400 && display != wxNOT_FOUND
++        valid = count >= 5 && saved.width >= 600 && saved.height >= 400 && display != wxNOT_FOUND
 +                && wxDisplay( (unsigned) display ).GetGeometry().Contains( anchor );
 +
 +        if( valid )
@@ -18591,6 +19465,11 @@ index 0000000000..92400ee6ee
 +
 +    if( values[4] != 0 )
 +        Maximize( true );
++
++    // It was spread over side-by-side monitors when it was closed: again, once it is up
++    // (quietly, should those monitors not be there now).
++    if( valid && values[5] != 0 )
++        new DELAYED_CALL( 400, []() { setMonitorsSpanned( true, true ); } );
 +}
 +
 +
@@ -18602,6 +19481,18 @@ index 0000000000..92400ee6ee
 +    // The size to return to when the window is not maximised.
 +    wxRect rect = GetRect();
 +    wxFFile file;
++
++    // Spread over several monitors: the place it had before is the one to keep, and that
++    // it was spread.
++    wxString spanRestore;
++
++    if( wxGetEnv( SPAN_RESTORE_VARIABLE, &spanRestore ) && !spanRestore.IsEmpty() )
++    {
++        if( file.Open( geometryFile(), wxS( "w" ) ) )
++            file.Write( spanRestore.Trim().Trim( false ) + wxS( " 1\n" ) );
++
++        return;
++    }
 +
 +    if( IsMaximized() )
 +    {
@@ -18721,9 +19612,22 @@ index 0000000000..92400ee6ee
 +    // laying out the ones behind it as well makes the resizing stutter.  They are fitted
 +    // once the resizing pauses.
 +    if( wxTopLevelWindow* front = frontFrame() )
++    {
 +        EMBED::Fit( front, m_container, true );
++
++        // Both documents of a split are in sight.
++        std::optional<SPLIT> split = activeSplit();
++
++        if( split && m_frontDocument && inSplit( *split, *m_frontDocument ) )
++        {
++            if( wxTopLevelWindow* partner = dockedFrame( splitPartner( *split, *m_frontDocument ) ) )
++                EMBED::Fit( partner, m_container, true );
++        }
++    }
 +    else
++    {
 +        fitDocuments( true );
++    }
 +
 +    m_settleTimer.StartOnce( RESIZE_SETTLE_MS );
 +    aEvent.Skip();
@@ -18733,6 +19637,108 @@ index 0000000000..92400ee6ee
 +void HOST_FRAME::onSettleTimer( wxTimerEvent& aEvent )
 +{
 +    fitDocuments( true );
++}
++
++
++void HOST_FRAME::fitSplit()
++{
++    if( std::optional<SPLIT> split = activeSplit() )
++    {
++        for( DOCUMENT document : { split->first, split->second } )
++        {
++            if( wxTopLevelWindow* frame = dockedFrame( document ) )
++                EMBED::Fit( frame, m_container, false );
++        }
++    }
++}
++
++
++void HOST_FRAME::onContainerMouse( wxMouseEvent& aEvent )
++{
++    aEvent.Skip();
++
++    std::optional<SPLIT> split = activeSplit();
++
++    if( !split )
++    {
++        if( m_draggingSplit && m_container->HasCapture() )
++            m_container->ReleaseMouse();
++
++        m_draggingSplit = false;
++        m_container->SetCursor( wxNullCursor );
++        return;
++    }
++
++    wxRect first;
++    wxRect second;
++    wxRect bar;
++    splitAreas( *split, m_container->GetClientSize(), m_container->FromDIP( SPLIT_BAR_DIP ),
++                first, second, bar );
++
++    // A little more than the bar itself is easier to hit.
++    wxRect grip( bar );
++    grip.Inflate( split->stacked ? 0 : m_container->FromDIP( 2 ),
++                  split->stacked ? m_container->FromDIP( 2 ) : 0 );
++
++    const wxPoint position = aEvent.GetPosition();
++
++    if( aEvent.LeftDClick() && grip.Contains( position ) )
++    {
++        // Back to halves.
++        split->share = 0.5;
++        recordSplit( split );
++        fitDocuments( true );
++    }
++    else if( aEvent.LeftDown() && grip.Contains( position ) )
++    {
++        m_draggingSplit = true;
++
++        if( !m_container->HasCapture() )
++            m_container->CaptureMouse();
++    }
++    else if( aEvent.Dragging() && m_draggingSplit )
++    {
++        const wxSize size = m_container->GetClientSize();
++        const int    extent = split->stacked ? size.y : size.x;
++        const int    at = split->stacked ? position.y : position.x;
++
++        if( extent > 0 )
++        {
++            const double share = std::clamp( (double) at / extent, SPLIT_MIN_SHARE,
++                                             SPLIT_MAX_SHARE );
++
++            if( std::abs( share - split->share ) * extent >= 2.0 )
++            {
++                split->share = share;
++                recordSplit( split );
++                fitSplit();
++            }
++        }
++    }
++    else if( aEvent.LeftUp() && m_draggingSplit )
++    {
++        m_draggingSplit = false;
++
++        if( m_container->HasCapture() )
++            m_container->ReleaseMouse();
++
++        fitDocuments( true );
++    }
++
++    const bool overBar = m_draggingSplit || ( !aEvent.Leaving() && grip.Contains( position ) );
++
++    m_container->SetCursor( overBar ? wxCursor( split->stacked ? wxCURSOR_SIZENS : wxCURSOR_SIZEWE )
++                                    : wxNullCursor );
++}
++
++
++void HOST_FRAME::onContainerCaptureLost( wxMouseCaptureLostEvent& aEvent )
++{
++    if( m_draggingSplit )
++    {
++        m_draggingSplit = false;
++        fitDocuments( true );
++    }
 +}
 +
 +
@@ -18774,6 +19780,30 @@ index 0000000000..92400ee6ee
 +    std::optional<DOCUMENT> front;
 +    bool                    anyShown = false;
 +
++    // Two documents shown at once, one of which has been closed or taken out of the
++    // window: the other one has the window to itself again.
++    if( recordedSplit() && !activeSplit() )
++    {
++        recordSplit( std::nullopt );
++        fitDocuments( true );
++    }
++
++    // Of the two, the one with the keyboard (it was clicked in) is the one in front.
++    if( std::optional<SPLIT> split = activeSplit() )
++    {
++        for( DOCUMENT document : { split->first, split->second } )
++        {
++            wxTopLevelWindow* frame = dockedFrame( document );
++
++            if( frame && EMBED::HasKeyboard( frame ) && !EMBED::IsFrontmost( frame, m_container ) )
++                EMBED::Raise( frame );
++        }
++    }
++
++    // A spread window that has been maximised is on one monitor again.
++    if( monitorsSpanned() && IsMaximized() )
++        wxUnsetEnv( SPAN_RESTORE_VARIABLE );
++
 +    for( const DOCUMENT_INFO& info : documentTable() )
 +    {
 +        wxTopLevelWindow* frame = dockedFrame( info.document );
@@ -18803,6 +19833,15 @@ index 0000000000..92400ee6ee
 +    if( front != m_frontDocument )
 +    {
 +        // KiCad itself brings frames forward too (cross-probing, "switch to PCB editor").
++        // During a split such a document takes the place of the one worked in last.
++        std::optional<SPLIT> split = activeSplit();
++
++        if( split && front && !inSplit( *split, *front ) && splittable( *front ) )
++        {
++            takeSplitPlace( *front, m_frontDocument );
++            applySplitLayout( *front );
++        }
++
 +        m_frontDocument = front;
 +
 +        if( front && IsActive() )
@@ -19619,7 +20658,7 @@ index 0000000000..92400ee6ee
 +            host->Show();
 +
 +        // A document that has just been opened is the one the user wants to see.
-+        EMBED::Raise( m_frame );
++        raiseDocument( m_frame );
 +        CallAfter( [this]() { EMBED::Focus( m_frame ); } );
 +    }
 +
@@ -21244,11 +22283,36 @@ index 0000000000..92400ee6ee
 +            };
 +    aRibbon->AddQuickButton( shortcuts );
 +
++    // One workspace window over side-by-side monitors, as one wide screen.  Last, at the
++    // right end of the row, below the window's own buttons.
++    auto addSpanButton = [&]()
++    {
++        if( !EMBED::Available() )
++            return;
++
++        RIBBON_QUICK_BUTTON span;
++        span.label = []() { return _( "Span" ); };
++        span.tooltip = _( "Spread the KiStudio window over the monitors beside this one that "
++                          "are the same (size, resolution, scaling), as one wide screen.  "
++                          "Click again to put it back" );
++        span.isActive = []() { return monitorsSpanned(); };
++        span.onClick =
++                []()
++                {
++                    // Once the click is over: it may have to say why it cannot.
++                    wxTheApp->CallAfter( []() { setMonitorsSpanned( !monitorsSpanned(), false ); } );
++                };
++        aRibbon->AddQuickButton( span );
++    };
++
 +    // Units and grid belong to the drawing editors.
 +    EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>( aFrame );
 +
 +    if( !drawFrame )
++    {
++        addSpanButton();
 +        return;
++    }
 +
 +    RIBBON_QUICK_BUTTON units;
 +    units.icon = BITMAPS::unit_mm;
@@ -21273,8 +22337,38 @@ index 0000000000..92400ee6ee
 +    grid.tooltip = _( "Current grid; click to edit the grids" );
 +    grid.actionName = "common.Control.editGrids";
 +    aRibbon->AddQuickButton( grid );
++
++    addSpanButton();
 +}
 +} // namespace
++
++
++wxRect KISTUDIO::DocumentArea( wxTopLevelWindow* aFrame, wxWindow* aContainer )
++{
++    // Only the workspace window's documents are ever split; other containers (the 3D view
++    // in the PCB tab, docked dialogs) are filled.
++    if( !aFrame || !aContainer || aContainer->GetName() != HOST_CONTAINER_NAME )
++        return wxRect();
++
++    std::optional<SPLIT>    split = activeSplit();
++    std::optional<DOCUMENT> document = documentOf( aFrame );
++
++    if( !split || !document || !splittable( *document ) )
++        return wxRect();
++
++    wxRect first;
++    wxRect second;
++    wxRect bar;
++    splitAreas( *split, aContainer->GetClientSize(), aContainer->FromDIP( SPLIT_BAR_DIP ), first,
++                second, bar );
++
++    if( *document == split->second )
++        return second;
++
++    // The first of the two, and the documents waiting behind them: those must not reach
++    // under the bar between the two, or they would take the clicks that move it.
++    return first;
++}
 +
 +
 +bool KISTUDIO::ShellEnabled()
@@ -21355,6 +22449,63 @@ index 0000000000..92400ee6ee
 +    }
 +
 +    RIBBON* ribbon = new RIBBON( aFrame );
++
++    // The Projects pane can be closed with its close button; this brings it back.  On the
++    // Home page next to Zoom to Fit, which every editor has there.
++    if( aOptions.projectBrowser && panes )
++    {
++        RIBBON_CUSTOM_BUTTON projectsButton;
++        projectsButton.group = _( "View" );
++        projectsButton.label = _( "Projects Panel" );
++        projectsButton.help = _( "Show or hide the Projects panel: the files of the project, to "
++                                 "open them" );
++        projectsButton.icon = BITMAPS::project;
++        projectsButton.afterAction = "common.Control.zoomFitScreen";
++        projectsButton.isChecked =
++                [aFrame]()
++                {
++                    wxAuiManager* manager = wxAuiManager::GetManager( aFrame );
++                    return manager && manager->GetPane( wxS( "KiStudioProjects" ) ).IsShown();
++                };
++        projectsButton.onClick =
++                [aFrame]()
++                {
++                    wxAuiManager* manager = wxAuiManager::GetManager( aFrame );
++
++                    if( !manager )
++                        return;
++
++                    wxAuiPaneInfo& pane = manager->GetPane( wxS( "KiStudioProjects" ) );
++
++                    if( !pane.IsOk() )
++                        return;
++
++                    if( !pane.IsShown() && pane.IsDocked() )
++                    {
++                        // Back at the top of its column, above the panels that share it.
++                        wxAuiPaneInfoArray& panes = manager->GetAllPanes();
++
++                        for( size_t index = 0; index < panes.GetCount(); ++index )
++                        {
++                            wxAuiPaneInfo& other = panes.Item( index );
++
++                            if( other.window != pane.window && other.IsDocked()
++                                && other.dock_direction == pane.dock_direction
++                                && other.dock_layer == pane.dock_layer
++                                && other.dock_row == pane.dock_row )
++                            {
++                                other.dock_pos += 1;
++                            }
++                        }
++
++                        pane.dock_pos = 0;
++                    }
++
++                    pane.Show( !pane.IsShown() );
++                    manager->Update();
++                };
++        ribbon->AddCustomButton( projectsButton );
++    }
 +
 +    for( const RIBBON_CUSTOM_BUTTON& button : aOptions.customButtons )
 +        ribbon->AddCustomButton( button );

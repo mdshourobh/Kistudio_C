@@ -31,6 +31,13 @@ namespace KISTUDIO
 struct PALETTE;
 
 /**
+ * Provided by the workspace: the part of aContainer, in its client coordinates, that an
+ * attached frame is to fill.  An empty rectangle means all of it, which is what every
+ * frame gets unless two documents are shown side by side or one above the other.
+ */
+wxRect DocumentArea( wxTopLevelWindow* aFrame, wxWindow* aContainer );
+
+/**
  * Hosting KiCad's top-level frames inside another window.
  *
  * KiCad's programs are top-level frames and stay that way; what changes is where their
@@ -91,7 +98,8 @@ namespace EMBED
 
     bool IsAttached( wxTopLevelWindow* aFrame, wxWindow* aContainer );
 
-    /// Make an attached frame fill the container.  With aAnnouncePosition the frame is
+    /// Make an attached frame fill the container, or the part of it that DocumentArea()
+    /// gives it.  With aAnnouncePosition the frame is
     /// also told where it now is on the screen, which it needs to place its menus,
     /// tooltips and drop-downs; that is required after the workspace window has moved.
     /// Returns true when the frame's geometry had to be corrected.
@@ -99,6 +107,11 @@ namespace EMBED
 
     /// Bring an attached frame in front of the other frames in the container.
     void Raise( wxTopLevelWindow* aFrame );
+
+    /// Give a top-level window the position and size that make what is seen of it cover
+    /// aArea (screen coordinates) exactly.  Windows draws a window's resize borders
+    /// outside the part that is seen; elsewhere this is SetSize().
+    void PlaceOver( wxTopLevelWindow* aWindow, const wxRect& aArea );
 
     /// True when the frame is the front-most window of the container.
     bool IsFrontmost( wxTopLevelWindow* aFrame, wxWindow* aContainer );

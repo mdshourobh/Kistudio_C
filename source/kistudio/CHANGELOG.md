@@ -4,6 +4,52 @@ The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux 
 the packages and the installers take it from there. Every delivered change raises it:
 the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
 
+## 0.7.2
+
+All:
+- About box: KiStudio's line has its GitHub project next to the contact address:
+  "KiStudio: mdshourobh@gmail.com · github.com/mdshourobh/Kistudio_C", both links.
+
+## 0.7.1
+
+All:
+- The Projects pane comes back at the top of its column (it came back below the Design
+  panel).
+- The Donate button of the ribbon's Help page reads "Donate to KiCad" too.
+
+## 0.7.0
+
+All:
+- **Projects Panel** button on every editor's Home page (next to Zoom to Fit): the
+  Projects pane, once closed with its close button, could not be brought back.
+- About box: KiStudio's contact, mdshourobh@gmail.com, under the version line (apart
+  from KiCad's contributors). The Donate button now reads "Donate to KiCad"; it opens
+  KiCad's donation page, and KiStudio takes no donations.
+
+## 0.6.2
+
+All:
+- Two documents at once: the bar between them can be dragged (the documents waiting
+  behind the two reached under it and took the clicks).
+
+## 0.6.1
+
+All:
+- The right-click menu of the document tabs did nothing on Windows: Show, Detach, Close
+  and the new Side by Side / Above and Below commands were lost on the way (their menu
+  ids were too large for Windows' 16-bit command ids). They work now.
+
+## 0.6.0
+
+All:
+- **Two documents at once.** Right-click a tab: Side by Side With, or Above and Below
+  With, and another open document. Each half is the whole editor with its ribbon. The bar
+  between them moves the division (double-click: halves); Swap, turn and Show Alone are
+  in the same menu. Another document brought to the front takes the place of a half.
+- **Span**: a toggle at the right end of the ribbon's tab row spreads the KiStudio window
+  over side-by-side monitors that are the same (size, resolution, scaling), so that two
+  monitors are used like one ultrawide screen. Click again to put the window back.
+
 ## 0.5.0
 
 Schematic and PCB editors:

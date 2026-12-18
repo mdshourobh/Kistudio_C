@@ -18,6 +18,12 @@
 #ifndef KISTUDIO_BRAND_H
 #define KISTUDIO_BRAND_H
 
+#include <functional>
+
+#include <wx/button.h>
+#include <wx/hyperlink.h>
+#include <wx/intl.h>
+#include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/string.h>
 #include <wx/toplevel.h>
@@ -40,6 +46,13 @@
 #include <kistudio_version.h> // KISTUDIO_VERSION, from kistudio/VERSION.txt
 
 #define KISTUDIO_NAME "KiStudio"
+
+/// Whom to write to about KiStudio.  It is KiStudio's own line in the About box; KiCad's
+/// developers and contributors are in that box's other tabs, as KiCad lists them.
+#define KISTUDIO_CONTACT "mdshourobh@gmail.com"
+
+/// Where KiStudio's sources are kept.
+#define KISTUDIO_PROJECT_URL "https://github.com/mdshourobh/Kistudio_C"
 
 namespace KISTUDIO
 {
@@ -65,9 +78,10 @@ inline wxString Branded( const wxString& aKiCadName )
 /**
  * The About box says what the program is called and what it is: the heading and the
  * window title carry the shell's name, and the version line gives the shell's version
- * together with the version of KiCad it is built on.  The rest of the box (KiCad's
- * description, contributors and licence, and the version information to copy) is left as
- * KiCad wrote it.
+ * together with the version of KiCad it is built on.  Under it, on a line of its own, are
+ * whom to write to about KiStudio and where its sources are.  The Donate button says that it is for KiCad (it opens
+ * KiCad's donation page; KiStudio takes none).  The rest of the box (KiCad's description,
+ * contributors and licence, and the version information to copy) is left as KiCad wrote it.
  */
 inline void BrandAbout( wxTopLevelWindow* aDialog, wxStaticText* aHeading, wxStaticText* aVersion )
 {
@@ -91,6 +105,93 @@ inline void BrandAbout( wxTopLevelWindow* aDialog, wxStaticText* aHeading, wxSta
 
     if( aDialog )
         aDialog->SetTitle( Branded( aDialog->GetTitle() ) );
+
+    // KiStudio's line, under the version line: whom to write to, and where its sources are.
+    const wxString contactName = wxS( "KiStudioContact" );
+    wxSizer*       versionSizer = aVersion ? aVersion->GetContainingSizer() : nullptr;
+
+    if( versionSizer && !( aDialog && aDialog->FindWindow( contactName ) ) )
+    {
+        wxWindow*   parent = aVersion->GetParent();
+        wxBoxSizer* line = new wxBoxSizer( wxHORIZONTAL );
+
+        wxStaticText* name = new wxStaticText( parent, wxID_ANY, wxS( KISTUDIO_NAME ":" ) );
+
+        wxHyperlinkCtrl* mail = new wxHyperlinkCtrl( parent, wxID_ANY, wxS( KISTUDIO_CONTACT ),
+                                                     wxS( "mailto:" KISTUDIO_CONTACT ),
+                                                     wxDefaultPosition, wxDefaultSize,
+                                                     wxHL_DEFAULT_STYLE, contactName );
+        mail->SetToolTip( wxGetTranslation( wxS( "Write about KiStudio (its interface and this "
+                                                 "build) to its maker" ) ) );
+
+        wxStaticText* separator = new wxStaticText( parent, wxID_ANY, wxS( "\u00B7" ) );
+
+        wxString projectLabel = wxS( KISTUDIO_PROJECT_URL );
+        projectLabel.Replace( wxS( "https://" ), wxEmptyString );
+
+        wxHyperlinkCtrl* project = new wxHyperlinkCtrl( parent, wxID_ANY, projectLabel,
+                                                        wxS( KISTUDIO_PROJECT_URL ) );
+        project->SetToolTip( wxGetTranslation( wxS( "KiStudio's sources, releases and issues "
+                                                    "on GitHub" ) ) );
+
+        const int gap = parent->FromDIP( 5 );
+
+        line->Add( name, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, gap );
+        line->Add( mail, 0, wxALIGN_CENTER_VERTICAL );
+        line->Add( separator, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, gap );
+        line->Add( project, 0, wxALIGN_CENTER_VERTICAL );
+
+        int          flags = wxALL;
+        int          border = 0;
+        wxSizerItem* versionItem = versionSizer->GetItem( aVersion );
+
+        if( versionItem )
+        {
+            flags = versionItem->GetFlag();
+            border = versionItem->GetBorder();
+        }
+
+        // A sizer cannot grow sideways inside a vertical one: centring is all it takes.
+        flags &= ~wxEXPAND;
+
+        for( size_t index = 0; index < versionSizer->GetItemCount(); ++index )
+        {
+            if( versionSizer->GetItem( index )->GetWindow() == aVersion )
+            {
+                versionSizer->Insert( index + 1, line, 0, flags, border );
+                break;
+            }
+        }
+    }
+
+    // The Donate button opens KiCad's donation page: say so on it.
+    if( aDialog )
+    {
+        const wxString donate = wxGetTranslation( wxS( "Donate" ) );
+
+        std::function<void( wxWindow* )> relabel =
+                [&]( wxWindow* aParent )
+                {
+                    for( wxWindow* child : aParent->GetChildren() )
+                    {
+                        wxButton* button = dynamic_cast<wxButton*>( child );
+
+                        if( button && wxStripMenuCodes( button->GetLabel() ) == donate )
+                        {
+                            button->SetLabel( wxGetTranslation( wxS( "Donate to KiCad" ) ) );
+                            button->SetToolTip( wxGetTranslation(
+                                    wxS( "Donate to the KiCad project, on KiCad's website.  "
+                                         "KiStudio itself takes no donations." ) ) );
+                        }
+                        else
+                        {
+                            relabel( child );
+                        }
+                    }
+                };
+
+        relabel( aDialog );
+    }
 }
 
 
