@@ -4,6 +4,31 @@ The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux 
 the packages and the installers take it from there. Every delivered change raises it:
 the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
 
+## 0.5.0
+
+Schematic and PCB editors:
+- **IPC plugin buttons on the ribbon.** Plugins of KiCad's new kind (IPC API, installed
+  through the Plugin and Content Manager) had their buttons only on KiCad's top toolbar,
+  which the ribbon replaces, so they could not be started at all. They are now a
+  "Plugins" group on the Tools page, with each plugin's icon and name, in the order and
+  with the "Show button" choices of Preferences > Plugins. The group follows plugins as
+  they become ready, are installed or removed, and the search box finds them.
+
+## 0.4.2
+
+All:
+- Faster start and project opening, especially with many PCM packages installed: KiCad
+  looked for IPC plugins by walking the whole 3rd-party folder (every installed footprint,
+  symbol and 3D model file) on the UI thread, three times while a project opened its
+  editors. It now looks only where plugins are installed, and skips a repeat search when
+  no plugin changed within the last 30 seconds, so plugin environments are not checked
+  again either.
+- The PCM library search at start no longer walks into library folders.
+- Plugins becoming ready no longer rebuild the editor toolbars once per plugin while a
+  board is still loading: the rebuilds are combined into one.
+- Background jobs (library loading) no longer re-lay out every status bar on each progress
+  step; this kept the window "Not Responding" for seconds after a project opened.
+
 ## 0.4.1
 
 All:

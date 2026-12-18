@@ -31,6 +31,7 @@
 #include <wx/timer.h>
 
 class EDA_BASE_FRAME;
+struct PLUGIN_ACTION;
 class TOOL_ACTION;
 class wxMenu;
 class wxMenuBar;
@@ -135,6 +136,10 @@ struct RIBBON_COMMAND;
  * added upstream appear without changes here.  Button clicks are replayed
  * through the original menu, and the enabled/checked state is read from the
  * same UI conditions KiCad registers for its menus and toolbars.
+ *
+ * The buttons KiCad puts on its top toolbar for IPC API plugins have no menu item; they
+ * are a "Plugins" group on the page that holds KiCad's Refresh Plugins command, kept in
+ * step with the plugins that are ready and set to show a button.
  */
 class RIBBON : public wxRibbonBar
 {
@@ -186,7 +191,8 @@ private:
     {
         MENU_ITEM,
         ACTION,
-        CUSTOM
+        CUSTOM,
+        PLUGIN      ///< an IPC API plugin action, run through KiCad's plugin manager
     };
 
     struct ENTRY
@@ -202,6 +208,7 @@ private:
         const TOOL_ACTION* action = nullptr;
         wxString           label;       ///< of an action's button, as the page words it
         size_t             customIndex = 0;
+        wxString           pluginAction; ///< identifier of a PLUGIN entry's action
         int                lastEnabled = -1;
         int                lastChecked = -1;
     };
@@ -213,6 +220,10 @@ private:
     void addCustomButton( wxRibbonPage* aPage, wxRibbonButtonBar* aBar, size_t aIndex );
     bool homeHasAction( const std::string& aActionName ) const;
     void buildMenuPage( const wxString& aTitle, wxMenu* aMenu );
+    bool menuHasAction( wxMenu* aMenu, const std::string& aActionName ) const;
+    void addPluginGroup( wxRibbonPage* aPage );
+    wxString pluginSignature() const;
+    void invokePlugin( const wxString& aIdentifier );
 
     wxRibbonButtonBar* newGroup( wxRibbonPage* aPage, const wxString& aLabel );
     ENTRY&             addEntry( wxRibbonPage* aPage, wxRibbonButtonBar* aBar );
@@ -221,6 +232,7 @@ private:
     wxBitmap iconFor( BITMAPS aIcon ) const;
     wxBitmap normalizeIcon( const wxBitmap& aBitmap ) const;
     wxBitmap placeholderIcon() const;
+    wxBitmap pluginIcon( const PLUGIN_ACTION& aAction ) const;
 
     ENTRY* findEntry( int aButtonId );
     bool   menuBarIsCurrent() const;
@@ -255,6 +267,8 @@ private:
     int                                m_nextButtonId;
     int                                m_iconSize;
     bool                               m_menuBarHidden;
+    wxString                           m_pluginSignature; ///< plugin buttons the pages have
+    int                                m_pluginPollTicks;
 };
 
 } // namespace KISTUDIO

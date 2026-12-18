@@ -95,6 +95,288 @@ index f14f00742e..d60adfb8e6 100644
      createNotebooks();
  
      SetEvtHandlerEnabled( true );
+diff --git a/common/api/api_plugin_manager.cpp b/common/api/api_plugin_manager.cpp
+index 655b281884..cae8765d32 100644
+--- a/common/api/api_plugin_manager.cpp
++++ b/common/api/api_plugin_manager.cpp
+@@ -25,8 +25,10 @@
+ #include <env_vars.h>
+ #include <fmt/format.h>
+ #include <wx/dir.h>
++#include <wx/filename.h>
+ #include <wx/log.h>
+ #include <wx/process.h>
++#include <wx/time.h>
+ #include <wx/timer.h>
+ #include <wx/utils.h>
+ 
+@@ -172,14 +174,128 @@ public:
+ 
+     wxDirTraverseResult OnDir( const wxString& dirPath ) override
+     {
+-        return wxDIR_CONTINUE;
++        // KiStudio: a plugin.json sits at the top of a plugin's folder, so the walk stays
++        // shallow and, under the PCM 3rd-party folder, inside "plugins".  Walking the whole
++        // tree visited every installed footprint, symbol and 3D model file on each reload,
++        // which blocked the UI for seconds whenever an editor opened.
++        if( m_maxDepth == 0 )
++            return wxDIR_CONTINUE;
++
++        wxFileName dir = wxFileName::DirName( dirPath );
++        wxString   name = dir.GetDirCount() > 0 ? dir.GetDirs().Last() : wxString();
++
++        if( name.StartsWith( wxS( "." ) ) || name == wxS( "__pycache__" )
++                || name == wxS( "node_modules" ) )
++        {
++            return wxDIR_IGNORE;
++        }
++
++        size_t depth = dir.GetDirCount() > m_rootDirCount ? dir.GetDirCount() - m_rootDirCount : 0;
++
++        if( m_pluginsFolderOnly && depth == 1 && !name.IsSameAs( wxS( "plugins" ), false ) )
++            return wxDIR_IGNORE;
++
++        return depth > m_maxDepth ? wxDIR_IGNORE : wxDIR_CONTINUE;
+     }
++
++    /// KiStudio: restrict the walk to aMaxDepth folder levels below aRoot (and, when
++    /// aPluginsFolderOnly is set, to its "plugins" sub-folder).
++    void Limit( const wxString& aRoot, size_t aMaxDepth, bool aPluginsFolderOnly )
++    {
++        m_rootDirCount = wxFileName::DirName( aRoot ).GetDirCount();
++        m_maxDepth = aMaxDepth;
++        m_pluginsFolderOnly = aPluginsFolderOnly;
++    }
++
++private:
++    size_t m_rootDirCount = 0;
++    size_t m_maxDepth = 0;
++    bool   m_pluginsFolderOnly = false;
+ };
++
++
++namespace
++{
++// KiStudio: the plugin set seen by the last full reload, so that the back-to-back reloads
++// KiCad issues while starting and while opening an editor do not rescan, recreate the
++// plugin environments and rebuild every toolbar when nothing changed on disk.
++wxString   s_lastPluginSignature;
++wxLongLong s_lastPluginReloadMs = 0;
++constexpr long PLUGIN_RELOAD_DEDUP_MS = 30000;
++}
+ void API_PLUGIN_MANAGER::ReloadPlugins( std::optional<wxString> aDirectoryToScan,
+                                         std::shared_ptr<REPORTER> aReporter )
+ {
+     m_reloadReporter = std::move( aReporter );
+ 
++    // KiStudio: find the plugin.json files first (a shallow walk), then decide whether a
++    // reload is needed at all.
++    std::vector<wxFileName> pluginFiles;
++
++    PLUGIN_TRAVERSER collector(
++            [&]( const wxFileName& aFile )
++            {
++                pluginFiles.push_back( aFile );
++            } );
++
++    wxDir systemPluginsDir( PATHS::GetStockPluginsPath() );
++
++    if( systemPluginsDir.IsOpened() )
++    {
++        wxLogTrace( traceApi, wxString::Format( "Manager: scanning system path (%s) for plugins...",
++                                                systemPluginsDir.GetName() ) );
++        collector.Limit( systemPluginsDir.GetName(), 3, false );
++        systemPluginsDir.Traverse( collector );
++    }
++
++    wxString thirdPartyPath;
++    const ENV_VAR_MAP& env = Pgm().GetLocalEnvVariables();
++
++    if( std::optional<wxString> v = ENV_VAR::GetVersionedEnvVarValue( env, wxT( "3RD_PARTY" ) ) )
++        thirdPartyPath = *v;
++    else
++        thirdPartyPath = PATHS::GetDefault3rdPartyPath();
++
++    wxDir thirdParty( thirdPartyPath );
++
++    if( thirdParty.IsOpened() )
++    {
++        wxLogTrace( traceApi, wxString::Format( "Manager: scanning PCM path (%s) for plugins...",
++                                                thirdParty.GetName() ) );
++        collector.Limit( thirdParty.GetName(), 3, true );
++        thirdParty.Traverse( collector );
++    }
++
++    wxDir userPluginsDir( PATHS::GetUserPluginsPath() );
++
++    if( userPluginsDir.IsOpened() )
++    {
++        wxLogTrace( traceApi, wxString::Format( "Manager: scanning user path (%s) for plugins...",
++                                                userPluginsDir.GetName() ) );
++        collector.Limit( userPluginsDir.GetName(), 3, false );
++        userPluginsDir.Traverse( collector );
++    }
++
++    wxString signature;
++
++    for( const wxFileName& file : pluginFiles )
++    {
++        wxDateTime modified = file.GetModificationTime();
++        signature << file.GetFullPath() << wxS( "|" )
++                  << ( modified.IsValid() ? modified.GetValue().ToString() : wxString() )
++                  << wxS( "|" ) << file.GetSize().ToString() << wxS( "\n" );
++    }
++
++    wxLongLong now = wxGetUTCTimeMillis();
++
++    if( s_lastPluginReloadMs != 0 && signature == s_lastPluginSignature
++            && now - s_lastPluginReloadMs < PLUGIN_RELOAD_DEDUP_MS )
++    {
++        wxLogTrace( traceApi, "Manager: plugin set unchanged since the last reload, skipping" );
++        m_reloadReporter.reset();
++        return;
++    }
++
+     m_plugins.clear();
+     m_pluginsCache.clear();
+     m_actionsCache.clear();
+@@ -188,7 +304,7 @@ void API_PLUGIN_MANAGER::ReloadPlugins( std::optional<wxString> aDirectoryToScan
+     m_menuBindings.clear();
+     m_readyPlugins.clear();
+ 
+-    PLUGIN_TRAVERSER loader(
++    auto loadPlugin =
+             [&]( const wxFileName& aFile )
+             {
+                 wxLogTrace( traceApi, wxString::Format( "Manager: loading plugin from %s",
+@@ -225,45 +341,16 @@ void API_PLUGIN_MANAGER::ReloadPlugins( std::optional<wxString> aDirectoryToScan
+                     reportPluginLoadMessage( m_reloadReporter.get(), aFile.GetFullPath(),
+                                              plugin->ErrorMessage() );
+                 }
+-            } );
+-
+-    wxDir systemPluginsDir( PATHS::GetStockPluginsPath() );
+-
+-    if( systemPluginsDir.IsOpened() )
+-    {
+-        wxLogTrace( traceApi, wxString::Format( "Manager: scanning system path (%s) for plugins...",
+-                                                systemPluginsDir.GetName() ) );
+-        systemPluginsDir.Traverse( loader );
+-    }
+-
+-    wxString thirdPartyPath;
+-    const ENV_VAR_MAP& env = Pgm().GetLocalEnvVariables();
+-
+-    if( std::optional<wxString> v = ENV_VAR::GetVersionedEnvVarValue( env, wxT( "3RD_PARTY" ) ) )
+-        thirdPartyPath = *v;
+-    else
+-        thirdPartyPath = PATHS::GetDefault3rdPartyPath();
+-
+-    wxDir thirdParty( thirdPartyPath );
+-
+-    if( thirdParty.IsOpened() )
+-    {
+-        wxLogTrace( traceApi, wxString::Format( "Manager: scanning PCM path (%s) for plugins...",
+-                                                thirdParty.GetName() ) );
+-        thirdParty.Traverse( loader );
+-    }
++            };
+ 
+-    wxDir userPluginsDir( PATHS::GetUserPluginsPath() );
+-
+-    if( userPluginsDir.IsOpened() )
+-    {
+-        wxLogTrace( traceApi, wxString::Format( "Manager: scanning user path (%s) for plugins...",
+-                                                userPluginsDir.GetName() ) );
+-        userPluginsDir.Traverse( loader );
+-    }
++    for( const wxFileName& file : pluginFiles )
++        loadPlugin( file );
+ 
+     processPluginDependencies();
+ 
++    s_lastPluginSignature = signature;
++    s_lastPluginReloadMs = wxGetUTCTimeMillis();
++
+     m_reloadReporter.reset();
+ 
+     wxCommandEvent* evt = new wxCommandEvent( EDA_EVT_PLUGIN_AVAILABILITY_CHANGED, wxID_ANY );
+diff --git a/common/libraries/library_manager.cpp b/common/libraries/library_manager.cpp
+index 1d3c1111b0..a8573373d0 100644
+--- a/common/libraries/library_manager.cpp
++++ b/common/libraries/library_manager.cpp
+@@ -350,6 +350,17 @@ public:
+         static wxString designBlockExt = wxString::Format( wxS( ".%s" ), FILEEXT::KiCadDesignBlockLibPathExtension );
+         wxFileName dir = wxFileName::DirName( dirPath );
+ 
++        // KiStudio: only "symbols", "footprints" and "design_blocks" can hold libraries, and a
++        // library folder's own contents never do.  Skipping the rest keeps this walk from
++        // visiting every footprint, 3D model and plugin file on each start.
++        if( dir.GetDirCount() == m_prefix_dir_count + 1 )
++        {
++            const wxString& top = dir.GetDirs()[m_prefix_dir_count];
++
++            if( top != wxT( "symbols" ) && top != wxT( "footprints" ) && top != wxT( "design_blocks" ) )
++                return wxDIR_IGNORE;
++        }
++
+         // consider a directory to be a lib if it's name ends with .pretty and
+         // it is under $KICADn_3RD_PARTY/footprints/<pkgid>/ i.e. has nested level of at least +3
+         if( dirPath.EndsWith( wxS( ".pretty" ) )
+@@ -357,12 +368,14 @@ public:
+                 && dir.GetDirs()[m_prefix_dir_count] == wxT( "footprints" ) )
+         {
+             addRowIfNecessary( m_fpTable, dir, ADD_MODE::AM_DIRECTORY, 7 );
++            return wxDIR_IGNORE;
+         }
+         else if( dirPath.EndsWith( designBlockExt )
+                  && dir.GetDirCount() >= m_prefix_dir_count + 3
+                  && dir.GetDirs()[m_prefix_dir_count] == wxT( "design_blocks" ) )
+         {
+             addRowIfNecessary( m_designBlockTable, dir, ADD_MODE::AM_DIRECTORY, designBlockExt.Len() );
++            return wxDIR_IGNORE;
+         }
+ 
+         return wxDIR_CONTINUE;
+diff --git a/common/widgets/kistatusbar.cpp b/common/widgets/kistatusbar.cpp
+index 0269f00654..86edfe3faa 100644
+--- a/common/widgets/kistatusbar.cpp
++++ b/common/widgets/kistatusbar.cpp
+@@ -22,6 +22,7 @@
+  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
+  */
+ 
++#include <vector>
+ #include <wx/button.h>
+ #include <wx/statusbr.h>
+ #include <wx/gauge.h>
+@@ -369,6 +370,11 @@ void KISTATUSBAR::updateAuxFieldWidths()
+     if( m_fieldWidths.empty() )
+         return;
+ 
++    // KiStudio: background jobs call this on every progress tick.  Re-applying identical
++    // widths costs several native round trips per call and froze the UI for seconds while
++    // libraries loaded, so only touch the native control when a width really changes.
++    const std::vector<int> previousWidths = m_fieldWidths;
++
+     int padding = KIUI::GetTextSize( wxT( "M" ), this ).x;
+ 
+     // The background job label and gauge only carry content while a job is running. When idle
+@@ -405,8 +411,12 @@ void KISTATUSBAR::updateAuxFieldWidths()
+             m_fieldWidths[m_normalFieldsCount + *idx] = 0;
+     }
+ 
+-    SetStatusWidths( static_cast<int>( m_fieldWidths.size() ), m_fieldWidths.data() );
+-    layoutControls();
++    if( m_fieldWidths != previousWidths )
++    {
++        SetStatusWidths( static_cast<int>( m_fieldWidths.size() ), m_fieldWidths.data() );
++        layoutControls();
++    }
++
+     updateBackgroundText();
+ }
+ 
 diff --git a/common/startwizard/startwizard.cpp b/common/startwizard/startwizard.cpp
 index acf3da3a94..af9a3ccf86 100644
 --- a/common/startwizard/startwizard.cpp
@@ -123,7 +405,7 @@ index acf3da3a94..af9a3ccf86 100644
      wxSize minPageSize;
  
 diff --git a/eeschema/sch_edit_frame.cpp b/eeschema/sch_edit_frame.cpp
-index 82bb8deb32..abe8702b1c 100644
+index 82bb8deb32..0719d8708d 100644
 --- a/eeschema/sch_edit_frame.cpp
 +++ b/eeschema/sch_edit_frame.cpp
 @@ -22,6 +22,10 @@
@@ -137,7 +419,29 @@ index 82bb8deb32..abe8702b1c 100644
  #include <algorithm>
  #include <api/api_handler_sch.h>
  #include <api/api_server.h>
-@@ -302,6 +306,10 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
+@@ -135,6 +139,21 @@
+ #define DIFF_SYMBOLS_DIALOG_NAME wxT( "DiffSymbolsDialog" )
+ 
+ 
++#ifdef KICAD_IPC_API
++#include <map>
++#include <memory>
++#include <wx/timer.h>
++
++namespace
++{
++// KiStudio: plugin environments report readiness one at a time, and every report rebuilt all
++// of this frame's toolbars immediately -- several times while a design was still loading.
++// The reports are coalesced into one rebuild shortly after the last of them.
++std::map<SCH_EDIT_FRAME*, std::unique_ptr<wxTimer>> s_pluginToolbarTimers;
++}
++#endif
++
++
+ BEGIN_EVENT_TABLE( SCH_EDIT_FRAME, SCH_BASE_FRAME )
+     EVT_SOCKET( ID_EDA_SOCKET_EVENT_SERV, EDA_DRAW_FRAME::OnSockRequestServer )
+     EVT_SOCKET( ID_EDA_SOCKET_EVENT, EDA_DRAW_FRAME::OnSockRequest )
+@@ -302,6 +321,10 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
      RestoreAuiLayout();
      FinishAUIInitialization();
  
@@ -148,6 +452,47 @@ index 82bb8deb32..abe8702b1c 100644
      wxAuiPaneInfo& hierarchy_pane = m_auimgr.GetPane( SchematicHierarchyPaneName() );
      wxAuiPaneInfo& netNavigatorPane = m_auimgr.GetPane( NetNavigatorPaneName() );
      wxAuiPaneInfo& propertiesPane = m_auimgr.GetPane( PropertiesPaneName() );
+@@ -593,6 +616,10 @@ void SCH_EDIT_FRAME::OnCrossProbeFlashTimer( wxTimerEvent& aEvent )
+ 
+ SCH_EDIT_FRAME::~SCH_EDIT_FRAME()
+ {
++#ifdef KICAD_IPC_API
++    s_pluginToolbarTimers.erase( this );
++#endif
++
+     // Ensure that teardowns without doCloseWindow are fully unregistered
+     if( m_schematic )
+         Kiway().LocalHistory().UnregisterSaver( m_schematic );
+@@ -1227,6 +1254,7 @@ void SCH_EDIT_FRAME::doCloseWindow()
+ #ifdef KICAD_IPC_API
+     Pgm().GetApiServer().DeregisterHandler( m_apiHandler.get() );
+     wxTheApp->Unbind( EDA_EVT_PLUGIN_AVAILABILITY_CHANGED, &SCH_EDIT_FRAME::onPluginAvailabilityChanged, this );
++    s_pluginToolbarTimers.erase( this );
+ #endif
+ 
+     // Unregister the autosave saver before any cleanup that might invalidate m_schematic
+@@ -2838,7 +2866,20 @@ void SCH_EDIT_FRAME::updateSelectionFilterVisbility()
+ void SCH_EDIT_FRAME::onPluginAvailabilityChanged( wxCommandEvent& aEvt )
+ {
+     wxLogTrace( traceApi, "SCH frame: EDA_EVT_PLUGIN_AVAILABILITY_CHANGED" );
+-    RecreateToolbars();
++
++    std::unique_ptr<wxTimer>& timer = s_pluginToolbarTimers[this];
++
++    if( !timer )
++    {
++        timer = std::make_unique<wxTimer>();
++        timer->Bind( wxEVT_TIMER,
++                     [this]( wxTimerEvent& )
++                     {
++                         RecreateToolbars();
++                     } );
++    }
++
++    timer->StartOnce( 400 );
+     aEvt.Skip();
+ }
+ #endif
 diff --git a/eeschema/symbol_editor/symbol_edit_frame.cpp b/eeschema/symbol_editor/symbol_edit_frame.cpp
 index b64aa43785..5e826d2db4 100644
 --- a/eeschema/symbol_editor/symbol_edit_frame.cpp
@@ -286,15 +631,40 @@ index 3326652b98..4b851bdafd 100644
      else if( aEvent.IsAction( &KICAD_MANAGER_ACTIONS::convertImage ) )
 diff --git a/kistudio/CHANGELOG.md b/kistudio/CHANGELOG.md
 new file mode 100644
-index 0000000000..78f2325ce3
+index 0000000000..3938cc31a5
 --- /dev/null
 +++ b/kistudio/CHANGELOG.md
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,98 @@
 +# KiStudio changes
 +
 +The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux launcher,
 +the packages and the installers take it from there. Every delivered change raises it:
 +the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
++
++## 0.5.0
++
++Schematic and PCB editors:
++- **IPC plugin buttons on the ribbon.** Plugins of KiCad's new kind (IPC API, installed
++  through the Plugin and Content Manager) had their buttons only on KiCad's top toolbar,
++  which the ribbon replaces, so they could not be started at all. They are now a
++  "Plugins" group on the Tools page, with each plugin's icon and name, in the order and
++  with the "Show button" choices of Preferences > Plugins. The group follows plugins as
++  they become ready, are installed or removed, and the search box finds them.
++
++## 0.4.2
++
++All:
++- Faster start and project opening, especially with many PCM packages installed: KiCad
++  looked for IPC plugins by walking the whole 3rd-party folder (every installed footprint,
++  symbol and 3D model file) on the UI thread, three times while a project opened its
++  editors. It now looks only where plugins are installed, and skips a repeat search when
++  no plugin changed within the last 30 seconds, so plugin environments are not checked
++  again either.
++- The PCM library search at start no longer walks into library folders.
++- Plugins becoming ready no longer rebuild the editor toolbars once per plugin while a
++  board is still loading: the rebuilds are combined into one.
++- Background jobs (library loading) no longer re-lay out every status bar on each progress
++  step; this kept the window "Not Responding" for seconds after a project opened.
 +
 +## 0.4.1
 +
@@ -681,10 +1051,10 @@ index 0000000000..b550fdf6a0
 +endif()
 diff --git a/kistudio/README.md b/kistudio/README.md
 new file mode 100644
-index 0000000000..a7d2d3ba26
+index 0000000000..3cb0510bfc
 --- /dev/null
 +++ b/kistudio/README.md
-@@ -0,0 +1,766 @@
+@@ -0,0 +1,792 @@
 +# KiStudio shell
 +
 +A thin layer on top of stock KiCad that gives its programs a ribbon interface and presents
@@ -891,6 +1261,18 @@ index 0000000000..a7d2d3ba26
 +- A shell can add pages of its own, arranged by hand out of KiCad actions, for a job
 +  whose commands KiCad keeps in several menus (`RIBBON_PAGE`, `SHELL_OPTIONS::pages`).
 +  The PCB editor has one, **Fabrication**, described below.
++- **Plugins**: the buttons KiCad puts on its top toolbar for IPC API plugins (installed
++  through the Plugin and Content Manager, with a `plugin.json`) have no menu item, so the
++  generated pages could not show them. They are a "Plugins" group at the end of the page
++  that holds KiCad's Refresh Plugins command (Tools, in the schematic and PCB editors),
++  one button per action with the plugin's icon, name and description. KiCad's own list is
++  used, so the group shows the plugins that are ready and have "Show button" ticked in
++  Preferences > Plugins, in the order set there. A click runs the plugin as KiCad's
++  toolbar button does; problems appear in the status bar. The ribbon looks about once a
++  second whether that list changed (a plugin finished setting up its Python environment,
++  was installed or removed, or had its button switched) and rebuilds itself when it did.
++  The search box finds the plugins by name. Python action plugins (the older kind) stay
++  in Tools > External Plugins.
 +- A button's label carries its shortcut, as in "Place Symbols (A)". The text is read from
 +  KiCad's hotkey settings each time the ribbon is built, and KiCad rebuilds its menus when
 +  the Hotkeys page of the preferences is accepted, so a changed shortcut shows at once.
@@ -1412,6 +1794,20 @@ index 0000000000..a7d2d3ba26
 +
 +Configure with `-DKISTUDIO_UI=OFF` for a stock build.
 +
++Besides the hooks, a few fixes to KiCad's own code make starting and opening projects
++faster; they are not tied to `KISTUDIO_UI` and are kept in the patch as plain changes:
++
++- `common/api/api_plugin_manager.cpp`: the IPC plugin search stays within three folder
++  levels and, in the PCM 3rd-party folder, within `plugins` (it walked every installed
++  library file before). A reload is skipped when the same `plugin.json` files, with the
++  same dates and sizes, were loaded less than 30 seconds earlier.
++- `common/libraries/library_manager.cpp`: the PCM library search does not enter library
++  folders, nor top-level folders other than `symbols`, `footprints` and `design_blocks`.
++- `pcbnew/pcb_edit_frame.cpp`, `eeschema/sch_edit_frame.cpp`: "plugin availability
++  changed" rebuilds the toolbars once, 400 ms after the last such event, not on each one.
++- `common/widgets/kistatusbar.cpp`: field widths are applied to the native status bar only
++  when they change.
++
 +## Run-time switches (environment variables)
 +
 +| Variable | Effect |
@@ -1453,11 +1849,11 @@ index 0000000000..a7d2d3ba26
 +desktop's light/dark setting while running; translations of the new strings.
 diff --git a/kistudio/VERSION.txt b/kistudio/VERSION.txt
 new file mode 100644
-index 0000000000..267577d47e
+index 0000000000..8f0916f768
 --- /dev/null
 +++ b/kistudio/VERSION.txt
 @@ -0,0 +1 @@
-+0.4.1
++0.5.0
 diff --git a/kistudio/packaging/deb/build-deb.sh b/kistudio/packaging/deb/build-deb.sh
 new file mode 100755
 index 0000000000..3c0c9e2c1b
@@ -11868,10 +12264,10 @@ index 0000000000..5545ffc169
 +#endif // KISTUDIO_INPUT_H
 diff --git a/kistudio/shell/kistudio_ribbon.cpp b/kistudio/shell/kistudio_ribbon.cpp
 new file mode 100644
-index 0000000000..5c169e5e3c
+index 0000000000..5f97b32144
 --- /dev/null
 +++ b/kistudio/shell/kistudio_ribbon.cpp
-@@ -0,0 +1,1728 @@
+@@ -0,0 +1,1930 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -11899,7 +12295,12 @@ index 0000000000..5c169e5e3c
 +#include <memory>
 +
 +#include <eda_base_frame.h>
++#include <eda_draw_frame.h>
 +#include <hotkeys_basic.h>
++#include <pgm_base.h>
++#include <reporter.h>
++#include <settings/common_settings.h>
++#include <widgets/kistatusbar.h>
 +#include <tool/action_manager.h>
 +#include <tool/action_menu.h>
 +#include <tool/tool_action.h>
@@ -11922,6 +12323,11 @@ index 0000000000..5c169e5e3c
 +#include <wx/msw/wrapwin.h>
 +#endif
 +
++#ifdef KICAD_IPC_API
++#include <api/api_plugin.h>
++#include <api/api_plugin_manager.h>
++#endif
++
 +using namespace KISTUDIO;
 +
 +namespace
@@ -11938,6 +12344,48 @@ index 0000000000..5c169e5e3c
 +{
 +    static const bool enabled = wxGetEnv( wxS( "KISTUDIO_DEBUG" ), nullptr );
 +    return enabled;
++}
++
++
++/// Registry name of KiCad's Refresh Plugins command: the plugin buttons go on its page.
++const char* const PLUGINS_RELOAD_ACTION = "common.API.pluginsReload";
++
++/// How often (in state polls) the ribbon checks whether the plugin buttons changed.
++const int PLUGIN_POLL_TICKS = 3;
++
++
++/// The IPC API plugin actions a frame shows as buttons, in the order the preferences give
++/// them: KiCad's own list for its top toolbar (ready plugins of the frame's kind whose
++/// "Show button" is on).
++std::vector<const PLUGIN_ACTION*> visiblePluginActions( EDA_BASE_FRAME* aFrame )
++{
++    std::vector<const PLUGIN_ACTION*> result;
++
++#ifdef KICAD_IPC_API
++    EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>( aFrame );
++
++    if( !drawFrame || drawFrame->PluginActionScope() == PLUGIN_ACTION_SCOPE::INVALID )
++        return result;
++
++    COMMON_SETTINGS* common = Pgm().GetCommonSettings();
++
++    if( !common || !common->m_Api.enable_server )
++        return result;
++
++    APP_SETTINGS_BASE* cfg = drawFrame->config();
++
++    if( !cfg )
++        return result;
++
++    for( const PLUGIN_ACTION* action :
++         EDA_DRAW_FRAME::GetOrderedPluginActions( drawFrame->PluginActionScope(), cfg ) )
++    {
++        if( action && EDA_DRAW_FRAME::IsPluginActionButtonVisible( *action, cfg ) )
++            result.push_back( action );
++    }
++#endif
++
++    return result;
 +}
 +
 +
@@ -12497,7 +12945,8 @@ index 0000000000..5c169e5e3c
 +        m_search( nullptr ),
 +        m_nextButtonId( 1 ),
 +        m_iconSize( LARGE_ICON_SIZE_DIP ),
-+        m_menuBarHidden( false )
++        m_menuBarHidden( false ),
++        m_pluginPollTicks( 0 )
 +{
 +    m_iconSize = FromDIP( LARGE_ICON_SIZE_DIP );
 +
@@ -12721,6 +13170,7 @@ index 0000000000..5c169e5e3c
 +        showMenuBar( m_frame, m_sourceMenuBar, false );
 +
 +    indexActions();
++    m_pluginSignature = pluginSignature();
 +    buildHomePage();
 +
 +    // The pages made from the menu bar, with the hand-arranged pages at their places
@@ -12905,6 +13355,10 @@ index 0000000000..5c169e5e3c
 +            command.label = m_customButtons[entry.customIndex].label;
 +            break;
 +
++        case SOURCE::PLUGIN:
++            command.label = entry.label;
++            break;
++
 +        case SOURCE::ACTION:
 +            command.label = entry.label.IsEmpty() ? buttonLabel( entry.action->GetFriendlyName() )
 +                                                  : entry.label;
@@ -12935,7 +13389,9 @@ index 0000000000..5c169e5e3c
 +        }
 +        }
 +
-+        add( command, entry.page, entry.source == SOURCE::CUSTOM ? nullptr : entry.action );
++        add( command, entry.page,
++             entry.source == SOURCE::CUSTOM || entry.source == SOURCE::PLUGIN ? nullptr
++                                                                               : entry.action );
 +    }
 +
 +    return commands;
@@ -13227,6 +13683,89 @@ index 0000000000..5c169e5e3c
 +                            kind );
 +        }
 +    }
++
++    // The IPC plugins' buttons go where KiCad keeps the command that reloads them.
++    if( menuHasAction( aMenu, PLUGINS_RELOAD_ACTION ) )
++        addPluginGroup( page );
++}
++
++
++bool RIBBON::menuHasAction( wxMenu* aMenu, const std::string& aActionName ) const
++{
++    if( !aMenu )
++        return false;
++
++    for( wxMenuItem* item : aMenu->GetMenuItems() )
++    {
++        if( wxMenu* submenu = item->GetSubMenu() )
++        {
++            if( menuHasAction( submenu, aActionName ) )
++                return true;
++
++            continue;
++        }
++
++        auto actionIt = m_actionByUiId.find( item->GetId() );
++
++        if( actionIt != m_actionByUiId.end() && actionIt->second->GetName() == aActionName )
++            return true;
++    }
++
++    return false;
++}
++
++
++void RIBBON::addPluginGroup( wxRibbonPage* aPage )
++{
++    const std::vector<const PLUGIN_ACTION*> actions = visiblePluginActions( m_frame );
++
++    if( actions.empty() )
++        return;
++
++    wxRibbonButtonBar* bar = newGroup( aPage, _( "Plugins" ) );
++
++#ifdef KICAD_IPC_API
++    for( const PLUGIN_ACTION* action : actions )
++    {
++        ENTRY& entry = addEntry( aPage, bar );
++        entry.source = SOURCE::PLUGIN;
++        entry.pluginAction = action->identifier;
++        entry.label = action->name;
++
++        const wxString help = action->description.IsEmpty() ? action->name : action->description;
++
++        bar->AddButton( entry.buttonId, action->name, pluginIcon( *action ), help );
++    }
++#endif
++}
++
++
++wxString RIBBON::pluginSignature() const
++{
++    // What the plugin buttons depend on: which actions are shown, in which order, and the
++    // palette their icons were picked for.
++    wxString signature = Theme().dark ? wxS( "dark" ) : wxS( "light" );
++
++#ifdef KICAD_IPC_API
++    for( const PLUGIN_ACTION* action : visiblePluginActions( m_frame ) )
++        signature << wxS( "\n" ) << action->identifier;
++#endif
++
++    return signature;
++}
++
++
++void RIBBON::invokePlugin( const wxString& aIdentifier )
++{
++#ifdef KICAD_IPC_API
++    // As KiCad's toolbar button does: problems are reported in the status bar.
++    std::shared_ptr<REPORTER> reporter;
++
++    if( KISTATUSBAR* statusBar = dynamic_cast<KISTATUSBAR*>( m_frame->GetStatusBar() ) )
++        reporter = std::make_shared<STATUSBAR_WARNING_REPORTER>( statusBar, wxS( "plugin" ) );
++
++    Pgm().GetPluginManager().InvokeAction( aIdentifier, reporter );
++#endif
 +}
 +
 +
@@ -13315,6 +13854,44 @@ index 0000000000..5c169e5e3c
 +}
 +
 +
++wxBitmap RIBBON::pluginIcon( const PLUGIN_ACTION& aAction ) const
++{
++#ifdef KICAD_IPC_API
++    const std::vector<wxImage>& images = Theme().dark && !aAction.icon_dark.empty()
++                                                 ? aAction.icon_dark
++                                                 : aAction.icon_light;
++
++    // The smallest image that is at least as large as a button icon, or else the largest.
++    const wxImage* best = nullptr;
++
++    for( const wxImage& image : images )
++    {
++        if( !image.IsOk() )
++            continue;
++
++        if( !best )
++        {
++            best = &image;
++            continue;
++        }
++
++        const int  bestSize = best->GetWidth();
++        const int  size = image.GetWidth();
++        const bool better = ( bestSize < m_iconSize && size > bestSize )
++                            || ( size >= m_iconSize && size < bestSize );
++
++        if( better )
++            best = &image;
++    }
++
++    if( best )
++        return normalizeIcon( wxBitmap( *best ) );
++#endif
++
++    return placeholderIcon();
++}
++
++
 +RIBBON::ENTRY* RIBBON::findEntry( int aButtonId )
 +{
 +    for( ENTRY& entry : m_entries )
@@ -13370,7 +13947,7 @@ index 0000000000..5c169e5e3c
 +    entry->lastChecked = -1;
 +
 +    // An action the shell does in its own way.
-+    if( entry->source != SOURCE::CUSTOM && !m_overrides.empty() )
++    if( entry->source != SOURCE::CUSTOM && entry->source != SOURCE::PLUGIN && !m_overrides.empty() )
 +    {
 +        const TOOL_ACTION* action = entry->action;
 +
@@ -13404,6 +13981,11 @@ index 0000000000..5c169e5e3c
 +
 +    case SOURCE::ACTION:
 +        RunAction( entry->action->GetName() );
++        break;
++
++    case SOURCE::PLUGIN:
++        invokePlugin( entry->pluginAction );
++        returnFocusToCanvas();
 +        break;
 +
 +    case SOURCE::MENU_ITEM:
@@ -13549,6 +14131,19 @@ index 0000000000..5c169e5e3c
 +        return;
 +    }
 +
++    // Plugins become ready one by one after start, and are installed, removed or have
++    // their button switched on or off in the preferences: the plugin buttons follow.
++    if( ++m_pluginPollTicks >= PLUGIN_POLL_TICKS )
++    {
++        m_pluginPollTicks = 0;
++
++        if( pluginSignature() != m_pluginSignature )
++        {
++            Rebuild();
++            return;
++        }
++    }
++
 +    if( m_mark && m_mark->Expired() )
 +        clearMark();
 +
@@ -13582,6 +14177,9 @@ index 0000000000..5c169e5e3c
 +            queryUiState( entry.action->GetUIId(), enabled, checked );
 +            break;
 +
++        case SOURCE::PLUGIN:
++            break;
++
 +        case SOURCE::MENU_ITEM:
 +            queryUiState( entry.menuItemId, enabled, checked );
 +            break;
@@ -13602,10 +14200,10 @@ index 0000000000..5c169e5e3c
 +}
 diff --git a/kistudio/shell/kistudio_ribbon.h b/kistudio/shell/kistudio_ribbon.h
 new file mode 100644
-index 0000000000..c1e4b6d7fe
+index 0000000000..ff5ab27ccd
 --- /dev/null
 +++ b/kistudio/shell/kistudio_ribbon.h
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,276 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -13639,6 +14237,7 @@ index 0000000000..c1e4b6d7fe
 +#include <wx/timer.h>
 +
 +class EDA_BASE_FRAME;
++struct PLUGIN_ACTION;
 +class TOOL_ACTION;
 +class wxMenu;
 +class wxMenuBar;
@@ -13743,6 +14342,10 @@ index 0000000000..c1e4b6d7fe
 + * added upstream appear without changes here.  Button clicks are replayed
 + * through the original menu, and the enabled/checked state is read from the
 + * same UI conditions KiCad registers for its menus and toolbars.
++ *
++ * The buttons KiCad puts on its top toolbar for IPC API plugins have no menu item; they
++ * are a "Plugins" group on the page that holds KiCad's Refresh Plugins command, kept in
++ * step with the plugins that are ready and set to show a button.
 + */
 +class RIBBON : public wxRibbonBar
 +{
@@ -13794,7 +14397,8 @@ index 0000000000..c1e4b6d7fe
 +    {
 +        MENU_ITEM,
 +        ACTION,
-+        CUSTOM
++        CUSTOM,
++        PLUGIN      ///< an IPC API plugin action, run through KiCad's plugin manager
 +    };
 +
 +    struct ENTRY
@@ -13810,6 +14414,7 @@ index 0000000000..c1e4b6d7fe
 +        const TOOL_ACTION* action = nullptr;
 +        wxString           label;       ///< of an action's button, as the page words it
 +        size_t             customIndex = 0;
++        wxString           pluginAction; ///< identifier of a PLUGIN entry's action
 +        int                lastEnabled = -1;
 +        int                lastChecked = -1;
 +    };
@@ -13821,6 +14426,10 @@ index 0000000000..c1e4b6d7fe
 +    void addCustomButton( wxRibbonPage* aPage, wxRibbonButtonBar* aBar, size_t aIndex );
 +    bool homeHasAction( const std::string& aActionName ) const;
 +    void buildMenuPage( const wxString& aTitle, wxMenu* aMenu );
++    bool menuHasAction( wxMenu* aMenu, const std::string& aActionName ) const;
++    void addPluginGroup( wxRibbonPage* aPage );
++    wxString pluginSignature() const;
++    void invokePlugin( const wxString& aIdentifier );
 +
 +    wxRibbonButtonBar* newGroup( wxRibbonPage* aPage, const wxString& aLabel );
 +    ENTRY&             addEntry( wxRibbonPage* aPage, wxRibbonButtonBar* aBar );
@@ -13829,6 +14438,7 @@ index 0000000000..c1e4b6d7fe
 +    wxBitmap iconFor( BITMAPS aIcon ) const;
 +    wxBitmap normalizeIcon( const wxBitmap& aBitmap ) const;
 +    wxBitmap placeholderIcon() const;
++    wxBitmap pluginIcon( const PLUGIN_ACTION& aAction ) const;
 +
 +    ENTRY* findEntry( int aButtonId );
 +    bool   menuBarIsCurrent() const;
@@ -13863,6 +14473,8 @@ index 0000000000..c1e4b6d7fe
 +    int                                m_nextButtonId;
 +    int                                m_iconSize;
 +    bool                               m_menuBarHidden;
++    wxString                           m_pluginSignature; ///< plugin buttons the pages have
++    int                                m_pluginPollTicks;
 +};
 +
 +} // namespace KISTUDIO
@@ -21514,7 +22126,7 @@ index 5bf9b5a817..d7ad80c532 100644
      wxAuiPaneInfo& treePane = m_auimgr.GetPane( "Footprints" );
      wxAuiPaneInfo& layersManager = m_auimgr.GetPane( "LayersManager" );
 diff --git a/pcbnew/pcb_edit_frame.cpp b/pcbnew/pcb_edit_frame.cpp
-index 37b2b6433a..97bd507862 100644
+index 37b2b6433a..c789fd493e 100644
 --- a/pcbnew/pcb_edit_frame.cpp
 +++ b/pcbnew/pcb_edit_frame.cpp
 @@ -20,6 +20,10 @@
@@ -21528,7 +22140,29 @@ index 37b2b6433a..97bd507862 100644
  #include <algorithm>
  #include <type_traits>
  #include <unordered_map>
-@@ -439,6 +443,10 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
+@@ -163,6 +167,21 @@ using namespace std::placeholders;
+ #define FOOTPRINT_DIFF_DIALOG_NAME      wxT( "FootprintDiffDialog" )
+ 
+ 
++#ifdef KICAD_IPC_API
++#include <map>
++#include <memory>
++#include <wx/timer.h>
++
++namespace
++{
++// KiStudio: plugin environments report readiness one at a time, and every report rebuilt all
++// of this frame's toolbars immediately -- several times while a design was still loading.
++// The reports are coalesced into one rebuild shortly after the last of them.
++std::map<PCB_EDIT_FRAME*, std::unique_ptr<wxTimer>> s_pluginToolbarTimers;
++}
++#endif
++
++
+ BEGIN_EVENT_TABLE( PCB_EDIT_FRAME, PCB_BASE_FRAME )
+     EVT_SOCKET( ID_EDA_SOCKET_EVENT_SERV, PCB_EDIT_FRAME::OnSockRequestServer )
+     EVT_SOCKET( ID_EDA_SOCKET_EVENT, PCB_EDIT_FRAME::OnSockRequest )
+@@ -439,6 +458,10 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
      }
  #endif
  
@@ -21539,3 +22173,44 @@ index 37b2b6433a..97bd507862 100644
      if( aui_cfg.right_panel_width > 0 )
      {
          wxAuiPaneInfo& layersManager = m_auimgr.GetPane( wxS( "LayersManager" ) );
+@@ -777,6 +800,10 @@ void PCB_EDIT_FRAME::OnCrossProbeFlashTimer( wxTimerEvent& aEvent )
+ 
+ PCB_EDIT_FRAME::~PCB_EDIT_FRAME()
+ {
++#ifdef KICAD_IPC_API
++    s_pluginToolbarTimers.erase( this );
++#endif
++
+     // Always ensure that we are unregistered even in a close without graceful doCloseWindow()
+     if( GetBoard() )
+         Kiway().LocalHistory().UnregisterSaver( GetBoard() );
+@@ -1508,6 +1535,7 @@ void PCB_EDIT_FRAME::doCloseWindow()
+     Pgm().GetApiServer().DeregisterHandler( m_apiHandler.get() );
+     wxTheApp->Unbind( EDA_EVT_PLUGIN_AVAILABILITY_CHANGED,
+                       &PCB_EDIT_FRAME::onPluginAvailabilityChanged, this );
++    s_pluginToolbarTimers.erase( this );
+ #endif
+ 
+     // Clean up mode-less dialogs.
+@@ -3354,7 +3382,20 @@ void PCB_EDIT_FRAME::onCloseModelessBookReporterDialogs( wxCommandEvent& aEvent
+ void PCB_EDIT_FRAME::onPluginAvailabilityChanged( wxCommandEvent& aEvt )
+ {
+     wxLogTrace( traceApi, "PCB frame: EDA_EVT_PLUGIN_AVAILABILITY_CHANGED" );
+-    RecreateToolbars();
++
++    std::unique_ptr<wxTimer>& timer = s_pluginToolbarTimers[this];
++
++    if( !timer )
++    {
++        timer = std::make_unique<wxTimer>();
++        timer->Bind( wxEVT_TIMER,
++                     [this]( wxTimerEvent& )
++                     {
++                         RecreateToolbars();
++                     } );
++    }
++
++    timer->StartOnce( 400 );
+     aEvt.Skip();
+ }
+ #endif

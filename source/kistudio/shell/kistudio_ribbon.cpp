@@ -25,7 +25,12 @@
 #include <memory>
 
 #include <eda_base_frame.h>
+#include <eda_draw_frame.h>
 #include <hotkeys_basic.h>
+#include <pgm_base.h>
+#include <reporter.h>
+#include <settings/common_settings.h>
+#include <widgets/kistatusbar.h>
 #include <tool/action_manager.h>
 #include <tool/action_menu.h>
 #include <tool/tool_action.h>
@@ -48,6 +53,11 @@
 #include <wx/msw/wrapwin.h>
 #endif
 
+#ifdef KICAD_IPC_API
+#include <api/api_plugin.h>
+#include <api/api_plugin_manager.h>
+#endif
+
 using namespace KISTUDIO;
 
 namespace
@@ -64,6 +74,48 @@ bool debugEnabled()
 {
     static const bool enabled = wxGetEnv( wxS( "KISTUDIO_DEBUG" ), nullptr );
     return enabled;
+}
+
+
+/// Registry name of KiCad's Refresh Plugins command: the plugin buttons go on its page.
+const char* const PLUGINS_RELOAD_ACTION = "common.API.pluginsReload";
+
+/// How often (in state polls) the ribbon checks whether the plugin buttons changed.
+const int PLUGIN_POLL_TICKS = 3;
+
+
+/// The IPC API plugin actions a frame shows as buttons, in the order the preferences give
+/// them: KiCad's own list for its top toolbar (ready plugins of the frame's kind whose
+/// "Show button" is on).
+std::vector<const PLUGIN_ACTION*> visiblePluginActions( EDA_BASE_FRAME* aFrame )
+{
+    std::vector<const PLUGIN_ACTION*> result;
+
+#ifdef KICAD_IPC_API
+    EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>( aFrame );
+
+    if( !drawFrame || drawFrame->PluginActionScope() == PLUGIN_ACTION_SCOPE::INVALID )
+        return result;
+
+    COMMON_SETTINGS* common = Pgm().GetCommonSettings();
+
+    if( !common || !common->m_Api.enable_server )
+        return result;
+
+    APP_SETTINGS_BASE* cfg = drawFrame->config();
+
+    if( !cfg )
+        return result;
+
+    for( const PLUGIN_ACTION* action :
+         EDA_DRAW_FRAME::GetOrderedPluginActions( drawFrame->PluginActionScope(), cfg ) )
+    {
+        if( action && EDA_DRAW_FRAME::IsPluginActionButtonVisible( *action, cfg ) )
+            result.push_back( action );
+    }
+#endif
+
+    return result;
 }
 
 
@@ -623,7 +675,8 @@ RIBBON::RIBBON( EDA_BASE_FRAME* aFrame ) :
         m_search( nullptr ),
         m_nextButtonId( 1 ),
         m_iconSize( LARGE_ICON_SIZE_DIP ),
-        m_menuBarHidden( false )
+        m_menuBarHidden( false ),
+        m_pluginPollTicks( 0 )
 {
     m_iconSize = FromDIP( LARGE_ICON_SIZE_DIP );
 
@@ -847,6 +900,7 @@ void RIBBON::Rebuild()
         showMenuBar( m_frame, m_sourceMenuBar, false );
 
     indexActions();
+    m_pluginSignature = pluginSignature();
     buildHomePage();
 
     // The pages made from the menu bar, with the hand-arranged pages at their places
@@ -1031,6 +1085,10 @@ std::vector<RIBBON_COMMAND> RIBBON::Commands()
             command.label = m_customButtons[entry.customIndex].label;
             break;
 
+        case SOURCE::PLUGIN:
+            command.label = entry.label;
+            break;
+
         case SOURCE::ACTION:
             command.label = entry.label.IsEmpty() ? buttonLabel( entry.action->GetFriendlyName() )
                                                   : entry.label;
@@ -1061,7 +1119,9 @@ std::vector<RIBBON_COMMAND> RIBBON::Commands()
         }
         }
 
-        add( command, entry.page, entry.source == SOURCE::CUSTOM ? nullptr : entry.action );
+        add( command, entry.page,
+             entry.source == SOURCE::CUSTOM || entry.source == SOURCE::PLUGIN ? nullptr
+                                                                               : entry.action );
     }
 
     return commands;
@@ -1353,6 +1413,89 @@ void RIBBON::buildMenuPage( const wxString& aTitle, wxMenu* aMenu )
                             kind );
         }
     }
+
+    // The IPC plugins' buttons go where KiCad keeps the command that reloads them.
+    if( menuHasAction( aMenu, PLUGINS_RELOAD_ACTION ) )
+        addPluginGroup( page );
+}
+
+
+bool RIBBON::menuHasAction( wxMenu* aMenu, const std::string& aActionName ) const
+{
+    if( !aMenu )
+        return false;
+
+    for( wxMenuItem* item : aMenu->GetMenuItems() )
+    {
+        if( wxMenu* submenu = item->GetSubMenu() )
+        {
+            if( menuHasAction( submenu, aActionName ) )
+                return true;
+
+            continue;
+        }
+
+        auto actionIt = m_actionByUiId.find( item->GetId() );
+
+        if( actionIt != m_actionByUiId.end() && actionIt->second->GetName() == aActionName )
+            return true;
+    }
+
+    return false;
+}
+
+
+void RIBBON::addPluginGroup( wxRibbonPage* aPage )
+{
+    const std::vector<const PLUGIN_ACTION*> actions = visiblePluginActions( m_frame );
+
+    if( actions.empty() )
+        return;
+
+    wxRibbonButtonBar* bar = newGroup( aPage, _( "Plugins" ) );
+
+#ifdef KICAD_IPC_API
+    for( const PLUGIN_ACTION* action : actions )
+    {
+        ENTRY& entry = addEntry( aPage, bar );
+        entry.source = SOURCE::PLUGIN;
+        entry.pluginAction = action->identifier;
+        entry.label = action->name;
+
+        const wxString help = action->description.IsEmpty() ? action->name : action->description;
+
+        bar->AddButton( entry.buttonId, action->name, pluginIcon( *action ), help );
+    }
+#endif
+}
+
+
+wxString RIBBON::pluginSignature() const
+{
+    // What the plugin buttons depend on: which actions are shown, in which order, and the
+    // palette their icons were picked for.
+    wxString signature = Theme().dark ? wxS( "dark" ) : wxS( "light" );
+
+#ifdef KICAD_IPC_API
+    for( const PLUGIN_ACTION* action : visiblePluginActions( m_frame ) )
+        signature << wxS( "\n" ) << action->identifier;
+#endif
+
+    return signature;
+}
+
+
+void RIBBON::invokePlugin( const wxString& aIdentifier )
+{
+#ifdef KICAD_IPC_API
+    // As KiCad's toolbar button does: problems are reported in the status bar.
+    std::shared_ptr<REPORTER> reporter;
+
+    if( KISTATUSBAR* statusBar = dynamic_cast<KISTATUSBAR*>( m_frame->GetStatusBar() ) )
+        reporter = std::make_shared<STATUSBAR_WARNING_REPORTER>( statusBar, wxS( "plugin" ) );
+
+    Pgm().GetPluginManager().InvokeAction( aIdentifier, reporter );
+#endif
 }
 
 
@@ -1441,6 +1584,44 @@ wxBitmap RIBBON::placeholderIcon() const
 }
 
 
+wxBitmap RIBBON::pluginIcon( const PLUGIN_ACTION& aAction ) const
+{
+#ifdef KICAD_IPC_API
+    const std::vector<wxImage>& images = Theme().dark && !aAction.icon_dark.empty()
+                                                 ? aAction.icon_dark
+                                                 : aAction.icon_light;
+
+    // The smallest image that is at least as large as a button icon, or else the largest.
+    const wxImage* best = nullptr;
+
+    for( const wxImage& image : images )
+    {
+        if( !image.IsOk() )
+            continue;
+
+        if( !best )
+        {
+            best = &image;
+            continue;
+        }
+
+        const int  bestSize = best->GetWidth();
+        const int  size = image.GetWidth();
+        const bool better = ( bestSize < m_iconSize && size > bestSize )
+                            || ( size >= m_iconSize && size < bestSize );
+
+        if( better )
+            best = &image;
+    }
+
+    if( best )
+        return normalizeIcon( wxBitmap( *best ) );
+#endif
+
+    return placeholderIcon();
+}
+
+
 RIBBON::ENTRY* RIBBON::findEntry( int aButtonId )
 {
     for( ENTRY& entry : m_entries )
@@ -1496,7 +1677,7 @@ void RIBBON::onButtonClicked( wxRibbonButtonBarEvent& aEvent )
     entry->lastChecked = -1;
 
     // An action the shell does in its own way.
-    if( entry->source != SOURCE::CUSTOM && !m_overrides.empty() )
+    if( entry->source != SOURCE::CUSTOM && entry->source != SOURCE::PLUGIN && !m_overrides.empty() )
     {
         const TOOL_ACTION* action = entry->action;
 
@@ -1530,6 +1711,11 @@ void RIBBON::onButtonClicked( wxRibbonButtonBarEvent& aEvent )
 
     case SOURCE::ACTION:
         RunAction( entry->action->GetName() );
+        break;
+
+    case SOURCE::PLUGIN:
+        invokePlugin( entry->pluginAction );
+        returnFocusToCanvas();
         break;
 
     case SOURCE::MENU_ITEM:
@@ -1675,6 +1861,19 @@ void RIBBON::onStateTimer( wxTimerEvent& aEvent )
         return;
     }
 
+    // Plugins become ready one by one after start, and are installed, removed or have
+    // their button switched on or off in the preferences: the plugin buttons follow.
+    if( ++m_pluginPollTicks >= PLUGIN_POLL_TICKS )
+    {
+        m_pluginPollTicks = 0;
+
+        if( pluginSignature() != m_pluginSignature )
+        {
+            Rebuild();
+            return;
+        }
+    }
+
     if( m_mark && m_mark->Expired() )
         clearMark();
 
@@ -1706,6 +1905,9 @@ void RIBBON::onStateTimer( wxTimerEvent& aEvent )
 
         case SOURCE::ACTION:
             queryUiState( entry.action->GetUIId(), enabled, checked );
+            break;
+
+        case SOURCE::PLUGIN:
             break;
 
         case SOURCE::MENU_ITEM:

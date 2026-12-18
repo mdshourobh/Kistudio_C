@@ -204,6 +204,18 @@ What is different on Windows:
 - A shell can add pages of its own, arranged by hand out of KiCad actions, for a job
   whose commands KiCad keeps in several menus (`RIBBON_PAGE`, `SHELL_OPTIONS::pages`).
   The PCB editor has one, **Fabrication**, described below.
+- **Plugins**: the buttons KiCad puts on its top toolbar for IPC API plugins (installed
+  through the Plugin and Content Manager, with a `plugin.json`) have no menu item, so the
+  generated pages could not show them. They are a "Plugins" group at the end of the page
+  that holds KiCad's Refresh Plugins command (Tools, in the schematic and PCB editors),
+  one button per action with the plugin's icon, name and description. KiCad's own list is
+  used, so the group shows the plugins that are ready and have "Show button" ticked in
+  Preferences > Plugins, in the order set there. A click runs the plugin as KiCad's
+  toolbar button does; problems appear in the status bar. The ribbon looks about once a
+  second whether that list changed (a plugin finished setting up its Python environment,
+  was installed or removed, or had its button switched) and rebuilds itself when it did.
+  The search box finds the plugins by name. Python action plugins (the older kind) stay
+  in Tools > External Plugins.
 - A button's label carries its shortcut, as in "Place Symbols (A)". The text is read from
   KiCad's hotkey settings each time the ribbon is built, and KiCad rebuilds its menus when
   the Hotkeys page of the preferences is accepted, so a changed shortcut shows at once.
@@ -724,6 +736,20 @@ call inside `#ifdef KISTUDIO_UI` (128 added lines in all):
     "not a project file" error: the workspace opens the file itself once it is up.
 
 Configure with `-DKISTUDIO_UI=OFF` for a stock build.
+
+Besides the hooks, a few fixes to KiCad's own code make starting and opening projects
+faster; they are not tied to `KISTUDIO_UI` and are kept in the patch as plain changes:
+
+- `common/api/api_plugin_manager.cpp`: the IPC plugin search stays within three folder
+  levels and, in the PCM 3rd-party folder, within `plugins` (it walked every installed
+  library file before). A reload is skipped when the same `plugin.json` files, with the
+  same dates and sizes, were loaded less than 30 seconds earlier.
+- `common/libraries/library_manager.cpp`: the PCM library search does not enter library
+  folders, nor top-level folders other than `symbols`, `footprints` and `design_blocks`.
+- `pcbnew/pcb_edit_frame.cpp`, `eeschema/sch_edit_frame.cpp`: "plugin availability
+  changed" rebuilds the toolbars once, 400 ms after the last such event, not on each one.
+- `common/widgets/kistatusbar.cpp`: field widths are applied to the native status bar only
+  when they change.
 
 ## Run-time switches (environment variables)
 
