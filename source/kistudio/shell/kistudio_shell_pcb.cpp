@@ -33,11 +33,26 @@
 #include <eda_draw_frame.h>
 #include <gal/3d/camera.h>
 #include <gal/graphics_abstraction_layer.h>
+#include <board.h>
+#include <netinfo.h>
+#include <pcb_display_options.h>
+#include <pcb_draw_panel_gal.h>
 #include <pcb_edit_frame.h>
+#include <pcb_painter.h>
+#include <project.h>
+#include <project/net_settings.h>
+#include <project/project_file.h>
 #include <view/view.h>
+#include <widgets/appearance_controls.h>
+
+#include <map>
+#include <set>
 
 #include <wx/aui/framemanager.h>
+#include <wx/evtloop.h>
 #include <wx/timer.h>
+#include <wx/tokenzr.h>
+#include <wx/utils.h>
 #include <wx/window.h>
 
 using namespace KISTUDIO;
@@ -54,6 +69,10 @@ const float HALF_FIELD_TANGENT = 0.41421356f;
 const float CLOSEST_ZOOM = 0.0005f;
 
 const int FOLLOW_TICK_MS = 50;
+
+// The dock row of the layer tabs at the bottom.  A higher row is nearer the drawing; KiCad's
+// own bottom panels (Net Inspector, Search) are in row 0, below the tabs.
+const int LAYER_TABS_ROW = 1;
 
 // The 3D view is given the 2D view once the board is in its scene (it is loaded when the
 // view is first drawn), and once more if its size settles afterwards.
@@ -312,6 +331,160 @@ private:
     int             m_appliedPixels; ///< the height of the 3D picture it was given for
     bool            m_given;
 };
+
+
+const int NET_COLOR_POLL_MS = 1000;
+
+/**
+ * Shows on the board the colours nets are given in the schematic editor (Net Color).
+ *
+ * A net's colour is the project's (NET_SETTINGS), and the board keeps the colours it draws
+ * with in its render settings, which KiCad fills from the project when the project is
+ * loaded.  This keeps the two in step afterwards: for the nets the schematic editor says it
+ * has changed (NET_COLORS_PENDING_VARIABLE), and for nets that had their colour before the
+ * board had them and have now arrived (Update PCB from Schematic).  Colours set here, in
+ * the Appearance panel, go to the project when the board is saved, as in KiCad.
+ *
+ * Net colours are drawn on the ratsnest only unless the board's "Net & netclass coloring"
+ * is All; it is set to All when a colour arrives, so that the colour is seen on the tracks.
+ */
+class NET_COLOR_SYNC : public wxWindow
+{
+public:
+    explicit NET_COLOR_SYNC( PCB_EDIT_FRAME* aFrame ) :
+            wxWindow( aFrame, wxID_ANY, wxDefaultPosition, wxSize( 0, 0 ) ),
+            m_frame( aFrame )
+    {
+        Hide();
+
+        m_timer.SetOwner( this );
+        Bind( wxEVT_TIMER, &NET_COLOR_SYNC::onTimer, this, m_timer.GetId() );
+        m_timer.Start( NET_COLOR_POLL_MS );
+    }
+
+    ~NET_COLOR_SYNC() override { m_timer.Stop(); }
+
+private:
+    void onTimer( wxTimerEvent& aEvent )
+    {
+        // Not while a board is being loaded or a dialog is up.  Also while another tab is
+        // in front: the board may be saved from there, and saving writes the colours the
+        // board draws with to the project.
+        wxEventLoopBase* loop = wxEventLoopBase::GetActive();
+
+        if( !loop || !loop->IsMain() || loop->IsYielding() )
+            return;
+
+        BOARD*              board = m_frame->GetBoard();
+        PCB_DRAW_PANEL_GAL* canvas = m_frame->GetCanvas();
+
+        if( !board || !canvas || !canvas->GetView() || !canvas->GetView()->GetPainter() )
+            return;
+
+        std::shared_ptr<NET_SETTINGS>& netSettings = m_frame->Prj().GetProjectFile().NetSettings();
+
+        if( !netSettings )
+            return;
+
+        KIGFX::PCB_RENDER_SETTINGS* renderSettings = static_cast<KIGFX::PCB_RENDER_SETTINGS*>(
+                canvas->GetView()->GetPainter()->GetSettings() );
+
+        const std::map<wxString, KIGFX::COLOR4D>& assigned = netSettings->GetNetColorAssignments();
+        std::map<int, KIGFX::COLOR4D>&            netColors = renderSettings->GetNetColorMap();
+        const NETINFO_LIST&                       nets = board->GetNetInfo();
+        bool                                      changed = false;
+        bool                                      coloured = false;
+
+        // Nets whose colour the schematic editor has changed since the last look.
+        wxString pending;
+
+        if( wxGetEnv( NET_COLORS_PENDING_VARIABLE, &pending ) && !pending.IsEmpty() )
+        {
+            wxUnsetEnv( NET_COLORS_PENDING_VARIABLE );
+
+            wxStringTokenizer names( pending, wxS( "\n" ), wxTOKEN_STRTOK );
+
+            while( names.HasMoreTokens() )
+            {
+                const wxString name = names.GetNextToken();
+                NETINFO_ITEM*  net = nets.GetNetItem( name );
+
+                // A net the board does not have yet is taken up below, when it arrives.
+                if( !net )
+                    continue;
+
+                auto found = assigned.find( name );
+
+                if( found != assigned.end() && found->second != KIGFX::COLOR4D::UNSPECIFIED )
+                {
+                    auto present = netColors.find( net->GetNetCode() );
+
+                    if( present == netColors.end() || present->second != found->second )
+                    {
+                        netColors[net->GetNetCode()] = found->second;
+                        changed = true;
+                        coloured = true;
+                    }
+                }
+                else if( netColors.erase( net->GetNetCode() ) > 0 )
+                {
+                    changed = true;
+                }
+            }
+        }
+
+        // Nets that had their colour before the board had them.
+        std::set<wxString> waiting;
+
+        for( const auto& [name, color] : assigned )
+        {
+            if( color == KIGFX::COLOR4D::UNSPECIFIED )
+                continue;
+
+            NETINFO_ITEM* net = nets.GetNetItem( name );
+
+            if( !net )
+            {
+                waiting.insert( name );
+            }
+            else if( m_waiting.count( name ) && !netColors.count( net->GetNetCode() ) )
+            {
+                netColors[net->GetNetCode()] = color;
+                changed = true;
+                coloured = true;
+            }
+        }
+
+        m_waiting = std::move( waiting );
+
+        if( !changed )
+            return;
+
+        // On the tracks and pads too, not only on the ratsnest.
+        if( coloured && m_frame->GetDisplayOptions().m_NetColorMode != NET_COLOR_MODE::ALL )
+        {
+            PCB_DISPLAY_OPTIONS options = m_frame->GetDisplayOptions();
+
+            options.m_NetColorMode = NET_COLOR_MODE::ALL;
+            m_frame->SetDisplayOptions( options );
+
+            if( APPEARANCE_CONTROLS* appearance = m_frame->GetAppearancePanel() )
+                appearance->UpdateDisplayOptions();
+        }
+
+        canvas->GetView()->UpdateAllLayersColor();
+        canvas->RedrawRatsnest();
+        canvas->Refresh();
+
+        // The swatches of the nets in the Appearance panel.
+        if( APPEARANCE_CONTROLS* appearance = m_frame->GetAppearancePanel() )
+            appearance->OnBoardNetSettingsChanged( *board );
+    }
+
+    PCB_EDIT_FRAME*    m_frame;
+    wxTimer            m_timer;
+    std::set<wxString> m_waiting; ///< nets with a colour that the board did not have
+};
 } // namespace
 
 
@@ -430,11 +603,14 @@ void KISTUDIO::AttachPcbEditor( PCB_EDIT_FRAME* aFrame, wxAuiManager& aAuiManage
     options.customButtons.push_back( std::move( designButton ) );
 
     // Layer tabs directly under the canvas (layer 0 keeps them between the side panes).
+    // In a row of their own, next to the drawing: KiCad docks its Net Inspector and Search
+    // panels at the bottom too (row 0), and panels that share a row share its height, which
+    // made the tabs as high as those panels.
     LAYER_TABS* layerTabs = new LAYER_TABS( aFrame );
     const int   layerTabsHeight = layerTabs->GetPreferredHeight();
 
     aAuiManager.AddPane( layerTabs, EDA_PANE().Name( wxS( "KiStudioLayerTabs" ) )
-                                            .Bottom().Layer( 0 )
+                                            .Bottom().Layer( 0 ).Row( LAYER_TABS_ROW )
                                             .CaptionVisible( false )
                                             .DockFixed( true )
                                             .Movable( false )
@@ -450,7 +626,26 @@ void KISTUDIO::AttachPcbEditor( PCB_EDIT_FRAME* aFrame, wxAuiManager& aAuiManage
         aAuiManager.GetPane( wxS( "SelectionFilter" ) ).Position( 2 );
     }
 
+    // A panel that a saved arrangement has in the tabs' row goes back to KiCad's row.
+    {
+        wxAuiPaneInfoArray& panes = aAuiManager.GetAllPanes();
+
+        for( size_t index = 0; index < panes.GetCount(); ++index )
+        {
+            wxAuiPaneInfo& other = panes.Item( index );
+
+            if( other.window != layerTabs && other.dock_direction == wxAUI_DOCK_BOTTOM
+                && other.dock_layer == 0 && other.dock_row == LAYER_TABS_ROW )
+            {
+                other.Row( 0 );
+            }
+        }
+    }
+
     AttachShell( aFrame, aAuiManager, options );
+
+    // Colours given to nets in the schematic editor are shown on the board.
+    new NET_COLOR_SYNC( aFrame );
 
     // The board in 3D, in this tab, shows what the 2D board shows (and the other way).
     VIEW3D_FOLLOWER* follower = new VIEW3D_FOLLOWER( aFrame );

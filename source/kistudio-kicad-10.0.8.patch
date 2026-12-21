@@ -404,6 +404,149 @@ index acf3da3a94..af9a3ccf86 100644
      wxWizardPageSimple* lastPage = nullptr;
      wxSize minPageSize;
  
+diff --git a/eeschema/sch_line.cpp b/eeschema/sch_line.cpp
+index 77a26af890..0854b73d8b 100644
+--- a/eeschema/sch_line.cpp
++++ b/eeschema/sch_line.cpp
+@@ -22,6 +22,10 @@
+  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
+  */
+ 
++#ifdef KISTUDIO_UI
++#include <shell/kistudio_shell_sch.h>
++#endif
++
+ #include <base_units.h>
+ #include <bitmaps.h>
+ #include <string_utils.h>
+@@ -309,7 +313,11 @@ COLOR4D SCH_LINE::GetLineColor() const
+     else if( !IsConnectable() )
+         m_lastResolvedColor = COLOR4D::UNSPECIFIED;
+     else if( !IsConnectivityDirty() )
++#ifdef KISTUDIO_UI
++        m_lastResolvedColor = KISTUDIO::NetColor( this, GetEffectiveNetClass()->GetSchematicColor() );
++#else
+         m_lastResolvedColor = GetEffectiveNetClass()->GetSchematicColor();
++#endif
+ 
+     return m_lastResolvedColor;
+ }
+diff --git a/eeschema/sch_junction.cpp b/eeschema/sch_junction.cpp
+index b324fb7082..d64960ce96 100644
+--- a/eeschema/sch_junction.cpp
++++ b/eeschema/sch_junction.cpp
+@@ -22,6 +22,10 @@
+  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
+  */
+ 
++#ifdef KISTUDIO_UI
++#include <shell/kistudio_shell_sch.h>
++#endif
++
+ #include <sch_draw_panel.h>
+ #include <trigo.h>
+ #include <common.h>
+@@ -167,7 +171,11 @@ COLOR4D SCH_JUNCTION::GetJunctionColor() const
+     if( m_color != COLOR4D::UNSPECIFIED )
+         m_lastResolvedColor = m_color;
+     else if( !IsConnectivityDirty() )
++#ifdef KISTUDIO_UI
++        m_lastResolvedColor = KISTUDIO::NetColor( this, GetEffectiveNetClass()->GetSchematicColor() );
++#else
+         m_lastResolvedColor = GetEffectiveNetClass()->GetSchematicColor();
++#endif
+ 
+     return m_lastResolvedColor;
+ }
+diff --git a/eeschema/sch_label.cpp b/eeschema/sch_label.cpp
+index 15ee36d74f..aab952d231 100644
+--- a/eeschema/sch_label.cpp
++++ b/eeschema/sch_label.cpp
+@@ -23,6 +23,10 @@
+  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
+  */
+ 
++#ifdef KISTUDIO_UI
++#include <shell/kistudio_shell_sch.h>
++#endif
++
+ #include <advanced_config.h>
+ #include <base_units.h>
+ #include <increment.h>
+@@ -310,7 +314,11 @@ COLOR4D SCH_LABEL_BASE::GetLabelColor() const
+     if( GetTextColor() != COLOR4D::UNSPECIFIED )
+         m_lastResolvedColor = GetTextColor();
+     else if( !IsConnectivityDirty() )
++#ifdef KISTUDIO_UI
++        m_lastResolvedColor = KISTUDIO::NetColor( this, GetEffectiveNetClass()->GetSchematicColor() );
++#else
+         m_lastResolvedColor = GetEffectiveNetClass()->GetSchematicColor();
++#endif
+ 
+     return m_lastResolvedColor;
+ }
+diff --git a/eeschema/sch_bus_entry.cpp b/eeschema/sch_bus_entry.cpp
+index fc7d694bb9..0398b10c7e 100644
+--- a/eeschema/sch_bus_entry.cpp
++++ b/eeschema/sch_bus_entry.cpp
+@@ -22,6 +22,10 @@
+  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
+  */
+ 
++#ifdef KISTUDIO_UI
++#include <shell/kistudio_shell_sch.h>
++#endif
++
+ #include <sch_draw_panel.h>
+ #include <bitmaps.h>
+ #include <core/mirror.h>
+@@ -178,7 +182,11 @@ COLOR4D SCH_BUS_ENTRY_BASE::GetBusEntryColor() const
+     if( m_stroke.GetColor() != COLOR4D::UNSPECIFIED )
+         m_lastResolvedColor = m_stroke.GetColor();
+     else if( IsConnectable() && !IsConnectivityDirty() )
++#ifdef KISTUDIO_UI
++        m_lastResolvedColor = KISTUDIO::NetColor( this, GetEffectiveNetClass()->GetSchematicColor() );
++#else
+         m_lastResolvedColor = GetEffectiveNetClass()->GetSchematicColor();
++#endif
+ 
+     return m_lastResolvedColor;
+ }
+diff --git a/pcbnew/pcbnew_config.cpp b/pcbnew/pcbnew_config.cpp
+index e516b61f0f..f6f46411ad 100644
+--- a/pcbnew/pcbnew_config.cpp
++++ b/pcbnew/pcbnew_config.cpp
+@@ -171,6 +171,18 @@ void PCB_EDIT_FRAME::SaveProjectLocalSettings()
+     KIGFX::RENDER_SETTINGS*        rs = GetCanvas()->GetView()->GetPainter()->GetSettings();
+     KIGFX::PCB_RENDER_SETTINGS*    renderSettings = static_cast<KIGFX::PCB_RENDER_SETTINGS*>( rs );
+ 
++#ifdef KISTUDIO_UI
++    // KiStudio: a net can be given its colour in the schematic before the board has the net
++    // (Net Color).  Those colours are not this board's to drop; they are kept as they are.
++    std::map<wxString, KIGFX::COLOR4D> notOnBoard;
++
++    for( const auto& [ netname, color ] : netSettings->GetNetColorAssignments() )
++    {
++        if( !nets.GetNetItem( netname ) )
++            notOnBoard[netname] = color;
++    }
++#endif
++
+     netSettings->ClearNetColorAssignments();
+ 
+     for( const auto& [ netcode, color ] : renderSettings->GetNetColorMap() )
+@@ -179,6 +191,11 @@ void PCB_EDIT_FRAME::SaveProjectLocalSettings()
+             netSettings->SetNetColorAssignment( net->GetNetname(), color );
+     }
+ 
++#ifdef KISTUDIO_UI
++    for( const auto& [ netname, color ] : notOnBoard )
++        netSettings->SetNetColorAssignment( netname, color );
++#endif
++
+     /**
+      * The below automatically saves the project on exit, which is what we want to do if the project
+      * already exists.  If the project doesn't already exist, we don't want to create it through
 diff --git a/eeschema/sch_edit_frame.cpp b/eeschema/sch_edit_frame.cpp
 index 82bb8deb32..0719d8708d 100644
 --- a/eeschema/sch_edit_frame.cpp
@@ -631,15 +774,39 @@ index 3326652b98..4b851bdafd 100644
      else if( aEvent.IsAction( &KICAD_MANAGER_ACTIONS::convertImage ) )
 diff --git a/kistudio/CHANGELOG.md b/kistudio/CHANGELOG.md
 new file mode 100644
-index 0000000000..9e77bdcadb
+index 0000000000..85312a6cea
 --- /dev/null
 +++ b/kistudio/CHANGELOG.md
-@@ -0,0 +1,144 @@
+@@ -0,0 +1,168 @@
 +# KiStudio changes
 +
 +The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux launcher,
 +the packages and the installers take it from there. Every delivered change raises it:
 +the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
++
++## 0.8.0
++
++Schematic and PCB editors:
++- **Net Color** button on the schematic editor's Home page (Inspect group, after the
++  rule check): select a wire, a label or a pin, click it and choose a colour. The net is
++  drawn in that colour in the schematic (wires, junctions, labels, bus entries) and on
++  the board (tracks, pads, ratsnest), at once when the PCB tab is open. "Clear Color" in
++  the colour dialog takes it away. It is KiCad's own per-net colour of the project, the
++  one the PCB editor's Appearance panel shows under Nets, so a colour set there is drawn
++  in the schematic too.
++- A net's colour is kept when the board is saved before the net is on the board (KiCad
++  dropped the colours of nets the board did not have).
++
++PCB editor:
++- The layer tabs keep their height when the Net Inspector or the Search panel is opened
++  at the bottom (View > Panels): they shared a row with those panels and were stretched
++  to their height.
++
++Property dialogs docked:
++- A docked dialog can no longer hold the editor with nothing to click: Escape cancels it
++  wherever the keyboard is, and it becomes an ordinary pop-up window when its panel is
++  hidden or has less room than the dialog needs, or when two clicks elsewhere in the
++  editor could not finish it.
 +
 +## 0.7.2
 +
@@ -1097,10 +1264,10 @@ index 0000000000..b550fdf6a0
 +endif()
 diff --git a/kistudio/README.md b/kistudio/README.md
 new file mode 100644
-index 0000000000..fb871f6732
+index 0000000000..14e9f166ad
 --- /dev/null
 +++ b/kistudio/README.md
-@@ -0,0 +1,844 @@
+@@ -0,0 +1,897 @@
 +# KiStudio shell
 +
 +A thin layer on top of stock KiCad that gives its programs a ribbon interface and presents
@@ -1406,6 +1573,36 @@ index 0000000000..fb871f6732
 +  Units and grid appear in the schematic and PCB editors. They run KiCad's own actions
 +  (`common.Control.toggleUnits`, `common.Control.editGrids`).
 +
++## Net Color: one colour for a net, in the schematic and on the board
++
++KiCad keeps a colour per net in the project (`net_settings.net_colors` in the
++`.kicad_pro` file). The PCB editor's Appearance panel sets and shows it (Nets); the
++schematic editor does not look at it, and only knows the colour of a net class. Here the
++two editors share it (`shell/kistudio_shell_sch.cpp`, `shell/kistudio_shell_pcb.cpp`):
++
++- **Net Color**, on the schematic editor's Home page (Inspect group), asks for a colour
++  for the net of what is selected: a wire, a label, a pin; several at once; a bus stands
++  for the nets it carries. KiCad's colour dialog is used; its "Clear Color" button takes
++  the colour away. With nothing of a net selected the button says so in the editor's
++  message bar.
++- In the schematic the wires, junctions, labels and bus entries of the net are drawn in
++  that colour, in place of the net class colour (`KISTUDIO::NetColor`, called where
++  those items work out their colour). A colour given to a single wire in its properties
++  still comes first, as in KiCad.
++- On the board the tracks, pads and ratsnest of the net take the colour. The PCB editor
++  looks once a second for nets the schematic editor has changed (it leaves their names
++  in `KISTUDIO_NET_COLORS_PENDING`) and puts their colours in the board's view, so an
++  open PCB tab follows within a second, saved or not. KiCad draws net colours on the
++  ratsnest only unless "Net & netclass coloring" (Appearance > Objects) is "All"; it is
++  set to All when a colour arrives. A net that is given its colour before it is on the
++  board gets it when it arrives (Update PCB from Schematic).
++- The colour is written to the project file at once. KiCad's board save rewrites the
++  net colours from the nets the board has; the colours of nets the board does not have
++  are kept now (`pcbnew/pcbnew_config.cpp`), so saving the board before updating it
++  from the schematic does not lose them.
++- The other way: a colour set in the Appearance panel of the PCB editor goes to the
++  project when the board is saved, as in KiCad, and the schematic shows it from then on.
++
 +## Fabrication page (PCB editor)
 +
 +Everything that turns a finished board into files for the manufacturer is on one page of
@@ -1468,7 +1665,13 @@ index 0000000000..fb871f6732
 +  - finishing means OK when the user has clicked or typed anything in the dialog, so
 +    that nothing entered is lost, and Cancel when the dialog was only looked at. A
 +    dialog that refuses a value stays open and says why, as it does for its OK button.
-+    Escape or Cancel is the way to drop what was entered;
++    Escape or Cancel is the way to drop what was entered. Escape cancels wherever the
++    keyboard is, in the dialog or elsewhere in the editor;
++  - the dialog must never wait where it cannot be answered. It becomes the pop-up
++    window it would have been without the dock, in the middle of the editor, when
++    its panel goes out of sight or has less room than the dialog needs (the window
++    was made smaller, the panel was hidden by a change of arrangement), and when two
++    clicks elsewhere in the editor could not finish it;
 +- what the dialog opens in turn (the symbol chooser, the simulation model editor,
 +  messages) are pop-up windows in front of the workspace, and are answered first: a
 +  click elsewhere does nothing while one of them is open;
@@ -1640,6 +1843,11 @@ index 0000000000..fb871f6732
 +    hidden), and the amount of dimming is KiCad's "high-contrast dimming factor"
 +    preference, so the Appearance panel and the preferences stay in step.
 +  - `LS` shows the active layer only (the same as 0 %).
++  - The strip has a dock row of its own, next to the drawing. KiCad's Net Inspector and
++    Search panels (View > Panels) dock at the bottom as well, in the row below it;
++    panels that share a row share its height, which would make the tabs as high as
++    those panels. A saved arrangement that has a panel in the tabs' row is put right
++    when the editor opens.
 +- KiCad's Properties panel is presented as the Inspector ("PCB Inspector", "SCH Inspector")
 +  at the top of the right side. The schematic editor's Net Navigator and Selection Filter
 +  follow below it. Tool bars are not moved. A panel is moved only while it is still docked
@@ -1866,8 +2074,8 @@ index 0000000000..fb871f6732
 +  enabled/checked states come from KiCad's own UI conditions.
 +- Documents are opened and closed by KiCad's own actions and frames.
 +
-+Changes to upstream files are limited to fifteen hooks, each one `#include` and one
-+call inside `#ifdef KISTUDIO_UI` (128 added lines in all):
++Changes to upstream files are limited to twenty hooks, each one `#include` and one
++call inside `#ifdef KISTUDIO_UI` (177 added lines in all):
 +
 +1. `CMakeLists.txt`: the `KISTUDIO_UI` option and `add_subdirectory( kistudio )`.
 +2. `pcbnew/pcb_edit_frame.cpp`: one include and one call to `KISTUDIO::AttachPcbEditor`.
@@ -1889,6 +2097,14 @@ index 0000000000..fb871f6732
 +    that project. Started with a schematic, the workspace shows the schematic. When the
 +    file has no project the call returns false and the `else` it ends in skips KiCad's
 +    "not a project file" error: the workspace opens the file itself once it is up.
++16. `eeschema/sch_line.cpp`, `eeschema/sch_junction.cpp`, `eeschema/sch_label.cpp` and
++    `eeschema/sch_bus_entry.cpp` (hooks 16 to 19): one include and one call to
++    `KISTUDIO::NetColor` each, where the item takes the colour of its net class: the
++    colour its net was given with Net Color comes first.
++20. `pcbnew/pcbnew_config.cpp`: where saving the board rewrites the project's net
++    colours from the nets of the board, the colours of nets the board does not have
++    are kept (a net coloured in the schematic before the board was updated). This one
++    is a few lines in place, not a call.
 +
 +Configure with `-DKISTUDIO_UI=OFF` for a stock build.
 +
@@ -1921,6 +2137,10 @@ index 0000000000..fb871f6732
 +| `KISTUDIO_REFRESH_DISPLAY=0` | (WSL) the launcher never restarts the display server unasked |
 +| `KISTUDIO_DEBUG=1` | Print ribbon and workspace diagnostics on stderr |
 +
++`KISTUDIO_SPLIT`, `KISTUDIO_PENDING_SHEET` and `KISTUDIO_NET_COLORS_PENDING` are set by the
++program for itself while it runs (the editors are separate libraries of one process and
++pass these notes to each other); they are not switches.
++
 +## WSLg: pointer shape stops changing
 +
 +The shell sets the resize pointer on panel borders, but WSLg sometimes stops passing
@@ -1947,11 +2167,11 @@ index 0000000000..fb871f6732
 +desktop's light/dark setting while running; translations of the new strings.
 diff --git a/kistudio/VERSION.txt b/kistudio/VERSION.txt
 new file mode 100644
-index 0000000000..7486fdbc50
+index 0000000000..a3df0a6959
 --- /dev/null
 +++ b/kistudio/VERSION.txt
 @@ -0,0 +1 @@
-+0.7.2
++0.8.0
 diff --git a/kistudio/packaging/deb/build-deb.sh b/kistudio/packaging/deb/build-deb.sh
 new file mode 100755
 index 0000000000..3c0c9e2c1b
@@ -8105,10 +8325,10 @@ index 0000000000..b4ac4ca594
 +#endif // KISTUDIO_CANVAS_H
 diff --git a/kistudio/shell/kistudio_dialog_dock.cpp b/kistudio/shell/kistudio_dialog_dock.cpp
 new file mode 100644
-index 0000000000..e404c00a7c
+index 0000000000..de0240a8a7
 --- /dev/null
 +++ b/kistudio/shell/kistudio_dialog_dock.cpp
-@@ -0,0 +1,822 @@
+@@ -0,0 +1,890 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -8284,6 +8504,7 @@ index 0000000000..e404c00a7c
 +            m_finishing( false ),
 +            m_closeAfter( false ),
 +            m_replayButton( 0 ),
++            m_refused( 0 ),
 +            m_columnWidth( -1 )
 +    {
 +        Hide();
@@ -8399,8 +8620,21 @@ index 0000000000..e404c00a7c
 +            return;
 +        }
 +
-+        // In the middle of the editor, at the size it has.
-+        wxRect       place( m_dialog->GetSize() );
++        popOut();
++    }
++
++    /// Make the dialog the pop-up window it would have been without the dock: in the
++    /// middle of the editor, at least as large as it needs to be.  It is no longer looked
++    /// after; the editor waits for it as KiCad does.
++    void popOut()
++    {
++        wxDialog* dialog = m_dialog;
++
++        if( !dialog )
++            return;
++
++        const wxSize need = smallestSizeOf( dialog );
++        wxRect       place( dialog->GetBestSize() );
 +        const wxRect frame = m_frame->GetScreenRect();
 +
 +        place.width = std::max( place.width, need.x );
@@ -8408,11 +8642,35 @@ index 0000000000..e404c00a7c
 +        place.x = frame.x + std::max( 0, ( frame.width - place.width ) / 2 );
 +        place.y = frame.y + std::max( 0, ( frame.height - place.height ) / 2 );
 +
-+        wxDialog* dialog = m_dialog;
++        if( m_presented )
++            dialog->Unbind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
++
++        // Nothing is asked of the dialog any more.
++        m_finishing = false;
++        m_closeAfter = false;
++        m_replayButton = 0;
++        m_refused = 0;
 +
 +        m_dialog = nullptr;
++        dismiss();
 +        m_timer.Stop();
++
 +        EMBED::Detach( dialog, place );
++        dialog->Raise();
++    }
++
++    /// True while the dock is on the screen with the room the dialog needs.  A dialog that
++    /// is out of sight, or whose buttons are, would hold the editor with no way to answer.
++    bool dialogInSight()
++    {
++        if( !m_dialog || !IsShownOnScreen() )
++            return false;
++
++        const wxSize need = smallestSizeOf( m_dialog );
++        const wxSize have = GetSize();
++        const int    slack = FromDIP( 6 );
++
++        return have.x + slack >= need.x && have.y + slack >= need.y;
 +    }
 +
 +    /// Make room for the dialog and show it in the dock.  Called when the toolkit shows
@@ -8470,6 +8728,7 @@ index 0000000000..e404c00a7c
 +        m_finishing = false;
 +        m_closeAfter = false;
 +        m_replayButton = 0;
++        m_refused = 0;
 +        m_afterTimer.Stop();
 +
 +        EMBED::AROUND around;
@@ -8486,6 +8745,13 @@ index 0000000000..e404c00a7c
 +                                {
 +                                    requestFinish( true );
 +                                };
++        around.escapePressed = [this]()
++                               {
++                                   // Escape is Cancel, also for a dialog that was worked in.
++                                   m_used = false;
++                                   m_replayButton = 0;
++                                   requestFinish( false );
++                               };
 +
 +        EMBED::WatchAround( m_frame, m_dialog, around );
 +
@@ -8653,6 +8919,14 @@ index 0000000000..e404c00a7c
 +            return;
 +        }
 +
++        // Out of sight, or without room for all of it (the column is too low now, the
++        // panel was hidden): as a window of its own it can be answered.
++        if( wxGetLocalTimeMillis() - m_presentedAt > SHOW_GRACE_MS && !dialogInSight() )
++        {
++            popOut();
++            return;
++        }
++
 +        // Asked to finish and still here: it has something to say first.
 +        if( m_finishing && wxGetLocalTimeMillis() - m_finishAsked > FINISH_PATIENCE_MS )
 +        {
@@ -8749,17 +9023,28 @@ index 0000000000..e404c00a7c
 +        m_replayButton = ( aButton == 1 && !column.Contains( aPosition ) ) ? aButton : 0;
 +        m_replayAt = aPosition;
 +
-+        requestFinish( false );
++        if( requestFinish( false ) || m_finishing )
++        {
++            m_refused = 0;
++            return;
++        }
++
++        // The dialog cannot be finished from here (it has no input, for a reason that is
++        // not on the screen).  A second click that gets nowhere makes it a window of its
++        // own, which Windows then looks after like any dialog.
++        if( m_presented && ++m_refused >= 2 )
++            popOut();
 +    }
 +
 +    /// Finish the dialog, as soon as the toolkit is done with the event that asked for it.
-+    void requestFinish( bool aCloseAfter )
++    /// False when it cannot be asked to finish now.
++    bool requestFinish( bool aCloseAfter )
 +    {
 +        // Not while something the dialog has opened is in front of it.
 +        if( !m_presented || m_finishing || !m_dialog || !m_dialog->IsEnabled()
 +            || !EMBED::HasInput( m_dialog ) )
 +        {
-+            return;
++            return false;
 +        }
 +
 +        m_finishing = true;
@@ -8774,6 +9059,8 @@ index 0000000000..e404c00a7c
 +                {
 +                    finish();
 +                } );
++
++        return true;
 +    }
 +
 +    /// Finish the dialog the way its own buttons do: OK when the user has done anything
@@ -8871,6 +9158,7 @@ index 0000000000..e404c00a7c
 +    bool                m_finishing;   ///< m_dialog has been asked to finish
 +    bool                m_closeAfter;  ///< then the window is to close
 +    int                 m_replayButton; ///< then this click is to be made again, or 0
++    int                 m_refused;     ///< clicks elsewhere that could not finish m_dialog
 +    wxPoint             m_replayAt;
 +    wxLongLong          m_finishAsked;
 +    int                 m_columnWidth; ///< width of the column before the dialog came
@@ -8995,10 +9283,10 @@ index 0000000000..624df02314
 +#endif // KISTUDIO_DIALOG_DOCK_H
 diff --git a/kistudio/shell/kistudio_embed.h b/kistudio/shell/kistudio_embed.h
 new file mode 100644
-index 0000000000..741fa4d2f0
+index 0000000000..5eee793d4a
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed.h
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,229 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -9175,6 +9463,9 @@ index 0000000000..741fa4d2f0
 +
 +        /// A mouse button or a key went down in the dialog.
 +        std::function<void()>                      usedDialog;
++
++        /// Escape was pressed while the keyboard was in the frame and not in the dialog.
++        std::function<void()>                      escapePressed;
 +
 +        /// The window the frame is shown in (the workspace window, or the frame itself
 +        /// when it is detached) was asked to close.
@@ -11093,10 +11384,10 @@ index 0000000000..d067ce6545
 +}
 diff --git a/kistudio/shell/kistudio_embed_win.cpp b/kistudio/shell/kistudio_embed_win.cpp
 new file mode 100644
-index 0000000000..f61dc5fb72
+index 0000000000..1e685fdd9b
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed_win.cpp
-@@ -0,0 +1,1277 @@
+@@ -0,0 +1,1284 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -11570,6 +11861,13 @@ index 0000000000..f61dc5fb72
 +
 +    if( aTaken && button && s_around.events.pressedOutside )
 +        s_around.events.pressedOutside( wxPoint( aMessage->pt.x, aMessage->pt.y ), button );
++
++    // Escape leaves the dialog wherever the keyboard is: the way out that is always there.
++    if( aTaken && message == WM_KEYDOWN && aMessage->wParam == VK_ESCAPE
++        && s_around.events.escapePressed )
++    {
++        s_around.events.escapePressed();
++    }
 +
 +    aMessage->message = WM_NULL;
 +    aMessage->wParam = 0;
@@ -15334,10 +15632,10 @@ index 0000000000..e87d01cc29
 +#endif // KISTUDIO_SEARCH_H
 diff --git a/kistudio/shell/kistudio_shell_pcb.cpp b/kistudio/shell/kistudio_shell_pcb.cpp
 new file mode 100644
-index 0000000000..fda58e5d77
+index 0000000000..f4a9f55083
 --- /dev/null
 +++ b/kistudio/shell/kistudio_shell_pcb.cpp
-@@ -0,0 +1,478 @@
+@@ -0,0 +1,673 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -15373,11 +15671,26 @@ index 0000000000..fda58e5d77
 +#include <eda_draw_frame.h>
 +#include <gal/3d/camera.h>
 +#include <gal/graphics_abstraction_layer.h>
++#include <board.h>
++#include <netinfo.h>
++#include <pcb_display_options.h>
++#include <pcb_draw_panel_gal.h>
 +#include <pcb_edit_frame.h>
++#include <pcb_painter.h>
++#include <project.h>
++#include <project/net_settings.h>
++#include <project/project_file.h>
 +#include <view/view.h>
++#include <widgets/appearance_controls.h>
++
++#include <map>
++#include <set>
 +
 +#include <wx/aui/framemanager.h>
++#include <wx/evtloop.h>
 +#include <wx/timer.h>
++#include <wx/tokenzr.h>
++#include <wx/utils.h>
 +#include <wx/window.h>
 +
 +using namespace KISTUDIO;
@@ -15394,6 +15707,10 @@ index 0000000000..fda58e5d77
 +const float CLOSEST_ZOOM = 0.0005f;
 +
 +const int FOLLOW_TICK_MS = 50;
++
++// The dock row of the layer tabs at the bottom.  A higher row is nearer the drawing; KiCad's
++// own bottom panels (Net Inspector, Search) are in row 0, below the tabs.
++const int LAYER_TABS_ROW = 1;
 +
 +// The 3D view is given the 2D view once the board is in its scene (it is loaded when the
 +// view is first drawn), and once more if its size settles afterwards.
@@ -15652,6 +15969,160 @@ index 0000000000..fda58e5d77
 +    int             m_appliedPixels; ///< the height of the 3D picture it was given for
 +    bool            m_given;
 +};
++
++
++const int NET_COLOR_POLL_MS = 1000;
++
++/**
++ * Shows on the board the colours nets are given in the schematic editor (Net Color).
++ *
++ * A net's colour is the project's (NET_SETTINGS), and the board keeps the colours it draws
++ * with in its render settings, which KiCad fills from the project when the project is
++ * loaded.  This keeps the two in step afterwards: for the nets the schematic editor says it
++ * has changed (NET_COLORS_PENDING_VARIABLE), and for nets that had their colour before the
++ * board had them and have now arrived (Update PCB from Schematic).  Colours set here, in
++ * the Appearance panel, go to the project when the board is saved, as in KiCad.
++ *
++ * Net colours are drawn on the ratsnest only unless the board's "Net & netclass coloring"
++ * is All; it is set to All when a colour arrives, so that the colour is seen on the tracks.
++ */
++class NET_COLOR_SYNC : public wxWindow
++{
++public:
++    explicit NET_COLOR_SYNC( PCB_EDIT_FRAME* aFrame ) :
++            wxWindow( aFrame, wxID_ANY, wxDefaultPosition, wxSize( 0, 0 ) ),
++            m_frame( aFrame )
++    {
++        Hide();
++
++        m_timer.SetOwner( this );
++        Bind( wxEVT_TIMER, &NET_COLOR_SYNC::onTimer, this, m_timer.GetId() );
++        m_timer.Start( NET_COLOR_POLL_MS );
++    }
++
++    ~NET_COLOR_SYNC() override { m_timer.Stop(); }
++
++private:
++    void onTimer( wxTimerEvent& aEvent )
++    {
++        // Not while a board is being loaded or a dialog is up.  Also while another tab is
++        // in front: the board may be saved from there, and saving writes the colours the
++        // board draws with to the project.
++        wxEventLoopBase* loop = wxEventLoopBase::GetActive();
++
++        if( !loop || !loop->IsMain() || loop->IsYielding() )
++            return;
++
++        BOARD*              board = m_frame->GetBoard();
++        PCB_DRAW_PANEL_GAL* canvas = m_frame->GetCanvas();
++
++        if( !board || !canvas || !canvas->GetView() || !canvas->GetView()->GetPainter() )
++            return;
++
++        std::shared_ptr<NET_SETTINGS>& netSettings = m_frame->Prj().GetProjectFile().NetSettings();
++
++        if( !netSettings )
++            return;
++
++        KIGFX::PCB_RENDER_SETTINGS* renderSettings = static_cast<KIGFX::PCB_RENDER_SETTINGS*>(
++                canvas->GetView()->GetPainter()->GetSettings() );
++
++        const std::map<wxString, KIGFX::COLOR4D>& assigned = netSettings->GetNetColorAssignments();
++        std::map<int, KIGFX::COLOR4D>&            netColors = renderSettings->GetNetColorMap();
++        const NETINFO_LIST&                       nets = board->GetNetInfo();
++        bool                                      changed = false;
++        bool                                      coloured = false;
++
++        // Nets whose colour the schematic editor has changed since the last look.
++        wxString pending;
++
++        if( wxGetEnv( NET_COLORS_PENDING_VARIABLE, &pending ) && !pending.IsEmpty() )
++        {
++            wxUnsetEnv( NET_COLORS_PENDING_VARIABLE );
++
++            wxStringTokenizer names( pending, wxS( "\n" ), wxTOKEN_STRTOK );
++
++            while( names.HasMoreTokens() )
++            {
++                const wxString name = names.GetNextToken();
++                NETINFO_ITEM*  net = nets.GetNetItem( name );
++
++                // A net the board does not have yet is taken up below, when it arrives.
++                if( !net )
++                    continue;
++
++                auto found = assigned.find( name );
++
++                if( found != assigned.end() && found->second != KIGFX::COLOR4D::UNSPECIFIED )
++                {
++                    auto present = netColors.find( net->GetNetCode() );
++
++                    if( present == netColors.end() || present->second != found->second )
++                    {
++                        netColors[net->GetNetCode()] = found->second;
++                        changed = true;
++                        coloured = true;
++                    }
++                }
++                else if( netColors.erase( net->GetNetCode() ) > 0 )
++                {
++                    changed = true;
++                }
++            }
++        }
++
++        // Nets that had their colour before the board had them.
++        std::set<wxString> waiting;
++
++        for( const auto& [name, color] : assigned )
++        {
++            if( color == KIGFX::COLOR4D::UNSPECIFIED )
++                continue;
++
++            NETINFO_ITEM* net = nets.GetNetItem( name );
++
++            if( !net )
++            {
++                waiting.insert( name );
++            }
++            else if( m_waiting.count( name ) && !netColors.count( net->GetNetCode() ) )
++            {
++                netColors[net->GetNetCode()] = color;
++                changed = true;
++                coloured = true;
++            }
++        }
++
++        m_waiting = std::move( waiting );
++
++        if( !changed )
++            return;
++
++        // On the tracks and pads too, not only on the ratsnest.
++        if( coloured && m_frame->GetDisplayOptions().m_NetColorMode != NET_COLOR_MODE::ALL )
++        {
++            PCB_DISPLAY_OPTIONS options = m_frame->GetDisplayOptions();
++
++            options.m_NetColorMode = NET_COLOR_MODE::ALL;
++            m_frame->SetDisplayOptions( options );
++
++            if( APPEARANCE_CONTROLS* appearance = m_frame->GetAppearancePanel() )
++                appearance->UpdateDisplayOptions();
++        }
++
++        canvas->GetView()->UpdateAllLayersColor();
++        canvas->RedrawRatsnest();
++        canvas->Refresh();
++
++        // The swatches of the nets in the Appearance panel.
++        if( APPEARANCE_CONTROLS* appearance = m_frame->GetAppearancePanel() )
++            appearance->OnBoardNetSettingsChanged( *board );
++    }
++
++    PCB_EDIT_FRAME*    m_frame;
++    wxTimer            m_timer;
++    std::set<wxString> m_waiting; ///< nets with a colour that the board did not have
++};
 +} // namespace
 +
 +
@@ -15770,11 +16241,14 @@ index 0000000000..fda58e5d77
 +    options.customButtons.push_back( std::move( designButton ) );
 +
 +    // Layer tabs directly under the canvas (layer 0 keeps them between the side panes).
++    // In a row of their own, next to the drawing: KiCad docks its Net Inspector and Search
++    // panels at the bottom too (row 0), and panels that share a row share its height, which
++    // made the tabs as high as those panels.
 +    LAYER_TABS* layerTabs = new LAYER_TABS( aFrame );
 +    const int   layerTabsHeight = layerTabs->GetPreferredHeight();
 +
 +    aAuiManager.AddPane( layerTabs, EDA_PANE().Name( wxS( "KiStudioLayerTabs" ) )
-+                                            .Bottom().Layer( 0 )
++                                            .Bottom().Layer( 0 ).Row( LAYER_TABS_ROW )
 +                                            .CaptionVisible( false )
 +                                            .DockFixed( true )
 +                                            .Movable( false )
@@ -15790,7 +16264,26 @@ index 0000000000..fda58e5d77
 +        aAuiManager.GetPane( wxS( "SelectionFilter" ) ).Position( 2 );
 +    }
 +
++    // A panel that a saved arrangement has in the tabs' row goes back to KiCad's row.
++    {
++        wxAuiPaneInfoArray& panes = aAuiManager.GetAllPanes();
++
++        for( size_t index = 0; index < panes.GetCount(); ++index )
++        {
++            wxAuiPaneInfo& other = panes.Item( index );
++
++            if( other.window != layerTabs && other.dock_direction == wxAUI_DOCK_BOTTOM
++                && other.dock_layer == 0 && other.dock_row == LAYER_TABS_ROW )
++            {
++                other.Row( 0 );
++            }
++        }
++    }
++
 +    AttachShell( aFrame, aAuiManager, options );
++
++    // Colours given to nets in the schematic editor are shown on the board.
++    new NET_COLOR_SYNC( aFrame );
 +
 +    // The board in 3D, in this tab, shows what the 2D board shows (and the other way).
 +    VIEW3D_FOLLOWER* follower = new VIEW3D_FOLLOWER( aFrame );
@@ -15861,10 +16354,10 @@ index 0000000000..3d14bdad2a
 +#endif // KISTUDIO_SHELL_PCB_H
 diff --git a/kistudio/shell/kistudio_shell_sch.cpp b/kistudio/shell/kistudio_shell_sch.cpp
 new file mode 100644
-index 0000000000..628a4669cf
+index 0000000000..1306c79c33
 --- /dev/null
 +++ b/kistudio/shell/kistudio_shell_sch.cpp
-@@ -0,0 +1,207 @@
+@@ -0,0 +1,392 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -15886,12 +16379,28 @@ index 0000000000..628a4669cf
 +
 +#include "shell/kistudio_workspace.h"
 +
++#include <bitmaps.h>
++#include <connection_graph.h>
++#include <dialogs/dialog_color_picker.h>
++#include <pgm_base.h>
++#include <project.h>
++#include <project/net_settings.h>
++#include <project/project_file.h>
++#include <sch_connection.h>
 +#include <sch_edit_frame.h>
++#include <sch_item.h>
 +#include <sch_screen.h>
 +#include <sch_sheet_path.h>
 +#include <schematic.h>
++#include <settings/settings_manager.h>
 +#include <tool/tool_manager.h>
 +#include <tools/sch_actions.h>
++#include <tools/sch_selection_tool.h>
++#include <view/view.h>
++#include <widgets/wx_infobar.h>
++
++#include <map>
++#include <set>
 +
 +#include <wx/aui/framemanager.h>
 +#include <wx/evtloop.h>
@@ -16027,6 +16536,156 @@ index 0000000000..628a4669cf
 +}
 +
 +
++// ---------------------------------------------------------------------------------------
++// Net Color: one colour for a net, in the schematic and on the board
++// ---------------------------------------------------------------------------------------
++
++KIGFX::COLOR4D KISTUDIO::NetColor( const SCH_ITEM* aItem, const KIGFX::COLOR4D& aNetclassColor )
++{
++    const SCHEMATIC* schematic = aItem ? aItem->Schematic() : nullptr;
++
++    if( !schematic || !schematic->IsValid() )
++        return aNetclassColor;
++
++    const std::shared_ptr<NET_SETTINGS>& settings = schematic->Project().GetProjectFile().NetSettings();
++
++    // The usual case: no net of the project has a colour of its own.
++    if( !settings || settings->GetNetColorAssignments().empty() )
++        return aNetclassColor;
++
++    const SCH_CONNECTION* connection = aItem->Connection();
++
++    if( !connection || connection->IsBus() )
++        return aNetclassColor;
++
++    const std::map<wxString, KIGFX::COLOR4D>& colors = settings->GetNetColorAssignments();
++    auto                                      found = colors.find( connection->Name() );
++
++    if( found == colors.end() || found->second == KIGFX::COLOR4D::UNSPECIFIED )
++        return aNetclassColor;
++
++    // The schematic has no see-through colours.
++    KIGFX::COLOR4D color = found->second;
++    color.a = 1.0;
++    return color;
++}
++
++
++namespace
++{
++/// The nets of a connection: itself, or for a bus the nets it carries.
++void collectNets( const SCH_CONNECTION* aConnection, std::set<wxString>& aNets )
++{
++    if( !aConnection )
++        return;
++
++    if( !aConnection->IsBus() )
++    {
++        if( !aConnection->Name().IsEmpty() )
++            aNets.insert( aConnection->Name() );
++
++        return;
++    }
++
++    for( const std::shared_ptr<SCH_CONNECTION>& member : aConnection->Members() )
++        collectNets( member.get(), aNets );
++}
++
++
++/// Net Color: ask for a colour for the nets of what is selected and give it to them, in
++/// the project, where the board reads it too.  "Clear Color" in the dialog takes it away.
++void chooseNetColor( SCH_EDIT_FRAME* aFrame )
++{
++    SCH_SELECTION_TOOL* selectionTool =
++            aFrame->GetToolManager() ? aFrame->GetToolManager()->GetTool<SCH_SELECTION_TOOL>()
++                                     : nullptr;
++
++    if( !selectionTool || !aFrame->Schematic().IsValid() )
++        return;
++
++    std::set<wxString> nets;
++
++    for( EDA_ITEM* item : selectionTool->GetSelection() )
++    {
++        if( SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( item ) )
++            collectNets( schItem->Connection(), nets );
++    }
++
++    if( nets.empty() )
++    {
++        aFrame->ShowInfoBarMsg( _( "Net Color: select a wire, a label or a pin of the net first." ),
++                                true );
++        return;
++    }
++
++    std::shared_ptr<NET_SETTINGS>& settings = aFrame->Prj().GetProjectFile().NetSettings();
++
++    if( !settings )
++        return;
++
++    // Start from the colour the (first) net has, or from a colour that stands out.
++    KIGFX::COLOR4D current( 1.0, 0.45, 0.0, 1.0 );
++
++    for( const wxString& net : nets )
++    {
++        auto found = settings->GetNetColorAssignments().find( net );
++
++        if( found != settings->GetNetColorAssignments().end()
++            && found->second != KIGFX::COLOR4D::UNSPECIFIED )
++        {
++            current = found->second;
++            break;
++        }
++    }
++
++    DIALOG_COLOR_PICKER dialog( aFrame, current, false, nullptr, KIGFX::COLOR4D::UNSPECIFIED );
++
++    dialog.SetTitle( nets.size() == 1 ? wxString::Format( _( "Color of Net %s" ), *nets.begin() )
++                                      : wxString::Format( _( "Color of %zu Nets" ), nets.size() ) );
++
++    if( dialog.ShowModal() != wxID_OK )
++        return;
++
++    const KIGFX::COLOR4D chosen = dialog.GetColor();
++
++    // The assignments with these nets changed.  A net without a colour has no entry.
++    std::map<wxString, KIGFX::COLOR4D> colors = settings->GetNetColorAssignments();
++
++    for( const wxString& net : nets )
++    {
++        if( chosen == KIGFX::COLOR4D::UNSPECIFIED )
++            colors.erase( net );
++        else
++            colors[net] = chosen;
++    }
++
++    settings->ClearNetColorAssignments();
++
++    for( const auto& [net, color] : colors )
++        settings->SetNetColorAssignment( net, color );
++
++    // In the project file now, so that it is there whichever editor is saved or closed first.
++    Pgm().GetSettingsManager().SaveProject();
++
++    // The PCB editor, when it is open, shows the colour on the board (kistudio_shell_pcb.cpp).
++    wxString pending;
++    wxGetEnv( NET_COLORS_PENDING_VARIABLE, &pending );
++
++    for( const wxString& net : nets )
++        pending << net << wxS( "\n" );
++
++    wxSetEnv( NET_COLORS_PENDING_VARIABLE, pending );
++
++    // The wires, junctions and labels of the nets are drawn again.
++    if( aFrame->GetCanvas() && aFrame->GetCanvas()->GetView() )
++    {
++        aFrame->GetCanvas()->GetView()->UpdateAllItems( KIGFX::REPAINT );
++        aFrame->GetCanvas()->Refresh();
++    }
++}
++} // namespace
++
++
 +void KISTUDIO::AttachSchematicEditor( EDA_BASE_FRAME* aFrame, wxAuiManager& aAuiManager )
 +{
 +    if( !ShellEnabled() )
@@ -16066,6 +16725,25 @@ index 0000000000..628a4669cf
 +        { _( "Zoom" ), { "common.Control.zoomFitScreen" } },
 +    };
 +
++    // Net Color: one colour for a net here and on the board.
++    if( SCH_EDIT_FRAME* editor = dynamic_cast<SCH_EDIT_FRAME*>( aFrame ) )
++    {
++        RIBBON_CUSTOM_BUTTON netColor;
++        netColor.group = _( "Inspect" );
++        netColor.label = _( "Net Color" );
++        netColor.help = _( "Give the net of the selected wire, label or pin a colour, in the "
++                           "schematic and on the board.  Clear Color in the colour dialog "
++                           "takes it away again" );
++        netColor.icon = BITMAPS::color_materials;
++        netColor.afterAction = "eeschema.InspectionTool.runERC";
++        netColor.onClick = [editor]()
++                           {
++                               // Once the click is over: the colour dialog waits.
++                               editor->CallAfter( [editor]() { chooseNetColor( editor ); } );
++                           };
++        options.customButtons.push_back( std::move( netColor ) );
++    }
++
 +    AttachShell( aFrame, aAuiManager, options );
 +
 +    // The hook is in SCH_EDIT_FRAME's constructor, so the frame is a schematic editor.
@@ -16074,10 +16752,10 @@ index 0000000000..628a4669cf
 +}
 diff --git a/kistudio/shell/kistudio_shell_sch.h b/kistudio/shell/kistudio_shell_sch.h
 new file mode 100644
-index 0000000000..d2cc96f575
+index 0000000000..8aba832a67
 --- /dev/null
 +++ b/kistudio/shell/kistudio_shell_sch.h
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,54 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -16098,10 +16776,26 @@ index 0000000000..d2cc96f575
 +#ifndef KISTUDIO_SHELL_SCH_H
 +#define KISTUDIO_SHELL_SCH_H
 +
++#include <gal/color4d.h>
++
 +class SCH_EDIT_FRAME;
++class SCH_ITEM;
 +
 +namespace KISTUDIO
 +{
++
++/**
++ * The colour a connected item of the schematic (a wire, a junction, a label, a bus entry)
++ * is drawn in: the colour its net has been given with Net Color, or aNetclassColor, which
++ * is what KiCad draws it in, when the net has none.
++ *
++ * A net's colour is KiCad's own "net colour" of the project (net_settings.net_colors in the
++ * project file), the one the PCB editor's Appearance panel sets and shows.  KiCad's
++ * schematic editor does not look at it; with this it does, so a net has one colour in the
++ * schematic and on the board.  Called from the places the schematic items work out their
++ * colour.
++ */
++KIGFX::COLOR4D NetColor( const SCH_ITEM* aItem, const KIGFX::COLOR4D& aNetclassColor );
 +
 +/**
 + * Let the schematic editor answer requests to show a particular sheet.
@@ -23033,10 +23727,10 @@ index 0000000000..a8279586fd
 +}
 diff --git a/kistudio/shell/kistudio_workspace.h b/kistudio/shell/kistudio_workspace.h
 new file mode 100644
-index 0000000000..e7ecc22686
+index 0000000000..bb3a274e0f
 --- /dev/null
 +++ b/kistudio/shell/kistudio_workspace.h
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,164 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -23164,6 +23858,10 @@ index 0000000000..e7ecc22686
 +/// whose sheet the schematic editor is to show.  The process environment is the one place
 +/// all of the program's shared libraries can read and write.
 +inline const wxChar* const PENDING_SHEET_VARIABLE = wxS( "KISTUDIO_PENDING_SHEET" );
++
++/// Environment variable in which the schematic editor leaves the names of the nets whose
++/// colour it has changed (Net Color), one per line, for the PCB editor to show them too.
++inline const wxChar* const NET_COLORS_PENDING_VARIABLE = wxS( "KISTUDIO_NET_COLORS_PENDING" );
 +
 +/// Shell for the KiCad project manager frame.
 +void AttachProjectManager( EDA_BASE_FRAME* aFrame, wxAuiManager& aAuiManager );

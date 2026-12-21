@@ -173,6 +173,7 @@ public:
             m_finishing( false ),
             m_closeAfter( false ),
             m_replayButton( 0 ),
+            m_refused( 0 ),
             m_columnWidth( -1 )
     {
         Hide();
@@ -288,8 +289,21 @@ public:
             return;
         }
 
-        // In the middle of the editor, at the size it has.
-        wxRect       place( m_dialog->GetSize() );
+        popOut();
+    }
+
+    /// Make the dialog the pop-up window it would have been without the dock: in the
+    /// middle of the editor, at least as large as it needs to be.  It is no longer looked
+    /// after; the editor waits for it as KiCad does.
+    void popOut()
+    {
+        wxDialog* dialog = m_dialog;
+
+        if( !dialog )
+            return;
+
+        const wxSize need = smallestSizeOf( dialog );
+        wxRect       place( dialog->GetBestSize() );
         const wxRect frame = m_frame->GetScreenRect();
 
         place.width = std::max( place.width, need.x );
@@ -297,11 +311,35 @@ public:
         place.x = frame.x + std::max( 0, ( frame.width - place.width ) / 2 );
         place.y = frame.y + std::max( 0, ( frame.height - place.height ) / 2 );
 
-        wxDialog* dialog = m_dialog;
+        if( m_presented )
+            dialog->Unbind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
+
+        // Nothing is asked of the dialog any more.
+        m_finishing = false;
+        m_closeAfter = false;
+        m_replayButton = 0;
+        m_refused = 0;
 
         m_dialog = nullptr;
+        dismiss();
         m_timer.Stop();
+
         EMBED::Detach( dialog, place );
+        dialog->Raise();
+    }
+
+    /// True while the dock is on the screen with the room the dialog needs.  A dialog that
+    /// is out of sight, or whose buttons are, would hold the editor with no way to answer.
+    bool dialogInSight()
+    {
+        if( !m_dialog || !IsShownOnScreen() )
+            return false;
+
+        const wxSize need = smallestSizeOf( m_dialog );
+        const wxSize have = GetSize();
+        const int    slack = FromDIP( 6 );
+
+        return have.x + slack >= need.x && have.y + slack >= need.y;
     }
 
     /// Make room for the dialog and show it in the dock.  Called when the toolkit shows
@@ -359,6 +397,7 @@ public:
         m_finishing = false;
         m_closeAfter = false;
         m_replayButton = 0;
+        m_refused = 0;
         m_afterTimer.Stop();
 
         EMBED::AROUND around;
@@ -375,6 +414,13 @@ public:
                                 {
                                     requestFinish( true );
                                 };
+        around.escapePressed = [this]()
+                               {
+                                   // Escape is Cancel, also for a dialog that was worked in.
+                                   m_used = false;
+                                   m_replayButton = 0;
+                                   requestFinish( false );
+                               };
 
         EMBED::WatchAround( m_frame, m_dialog, around );
 
@@ -542,6 +588,14 @@ private:
             return;
         }
 
+        // Out of sight, or without room for all of it (the column is too low now, the
+        // panel was hidden): as a window of its own it can be answered.
+        if( wxGetLocalTimeMillis() - m_presentedAt > SHOW_GRACE_MS && !dialogInSight() )
+        {
+            popOut();
+            return;
+        }
+
         // Asked to finish and still here: it has something to say first.
         if( m_finishing && wxGetLocalTimeMillis() - m_finishAsked > FINISH_PATIENCE_MS )
         {
@@ -638,17 +692,28 @@ private:
         m_replayButton = ( aButton == 1 && !column.Contains( aPosition ) ) ? aButton : 0;
         m_replayAt = aPosition;
 
-        requestFinish( false );
+        if( requestFinish( false ) || m_finishing )
+        {
+            m_refused = 0;
+            return;
+        }
+
+        // The dialog cannot be finished from here (it has no input, for a reason that is
+        // not on the screen).  A second click that gets nowhere makes it a window of its
+        // own, which Windows then looks after like any dialog.
+        if( m_presented && ++m_refused >= 2 )
+            popOut();
     }
 
     /// Finish the dialog, as soon as the toolkit is done with the event that asked for it.
-    void requestFinish( bool aCloseAfter )
+    /// False when it cannot be asked to finish now.
+    bool requestFinish( bool aCloseAfter )
     {
         // Not while something the dialog has opened is in front of it.
         if( !m_presented || m_finishing || !m_dialog || !m_dialog->IsEnabled()
             || !EMBED::HasInput( m_dialog ) )
         {
-            return;
+            return false;
         }
 
         m_finishing = true;
@@ -663,6 +728,8 @@ private:
                 {
                     finish();
                 } );
+
+        return true;
     }
 
     /// Finish the dialog the way its own buttons do: OK when the user has done anything
@@ -760,6 +827,7 @@ private:
     bool                m_finishing;   ///< m_dialog has been asked to finish
     bool                m_closeAfter;  ///< then the window is to close
     int                 m_replayButton; ///< then this click is to be made again, or 0
+    int                 m_refused;     ///< clicks elsewhere that could not finish m_dialog
     wxPoint             m_replayAt;
     wxLongLong          m_finishAsked;
     int                 m_columnWidth; ///< width of the column before the dialog came

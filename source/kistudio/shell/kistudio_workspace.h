@@ -126,6 +126,10 @@ void AttachSchematicEditor( EDA_BASE_FRAME* aFrame, wxAuiManager& aAuiManager );
 /// all of the program's shared libraries can read and write.
 inline const wxChar* const PENDING_SHEET_VARIABLE = wxS( "KISTUDIO_PENDING_SHEET" );
 
+/// Environment variable in which the schematic editor leaves the names of the nets whose
+/// colour it has changed (Net Color), one per line, for the PCB editor to show them too.
+inline const wxChar* const NET_COLORS_PENDING_VARIABLE = wxS( "KISTUDIO_NET_COLORS_PENDING" );
+
 /// Shell for the KiCad project manager frame.
 void AttachProjectManager( EDA_BASE_FRAME* aFrame, wxAuiManager& aAuiManager );
 

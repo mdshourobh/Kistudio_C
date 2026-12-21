@@ -303,6 +303,36 @@ What is different on Windows:
   Units and grid appear in the schematic and PCB editors. They run KiCad's own actions
   (`common.Control.toggleUnits`, `common.Control.editGrids`).
 
+## Net Color: one colour for a net, in the schematic and on the board
+
+KiCad keeps a colour per net in the project (`net_settings.net_colors` in the
+`.kicad_pro` file). The PCB editor's Appearance panel sets and shows it (Nets); the
+schematic editor does not look at it, and only knows the colour of a net class. Here the
+two editors share it (`shell/kistudio_shell_sch.cpp`, `shell/kistudio_shell_pcb.cpp`):
+
+- **Net Color**, on the schematic editor's Home page (Inspect group), asks for a colour
+  for the net of what is selected: a wire, a label, a pin; several at once; a bus stands
+  for the nets it carries. KiCad's colour dialog is used; its "Clear Color" button takes
+  the colour away. With nothing of a net selected the button says so in the editor's
+  message bar.
+- In the schematic the wires, junctions, labels and bus entries of the net are drawn in
+  that colour, in place of the net class colour (`KISTUDIO::NetColor`, called where
+  those items work out their colour). A colour given to a single wire in its properties
+  still comes first, as in KiCad.
+- On the board the tracks, pads and ratsnest of the net take the colour. The PCB editor
+  looks once a second for nets the schematic editor has changed (it leaves their names
+  in `KISTUDIO_NET_COLORS_PENDING`) and puts their colours in the board's view, so an
+  open PCB tab follows within a second, saved or not. KiCad draws net colours on the
+  ratsnest only unless "Net & netclass coloring" (Appearance > Objects) is "All"; it is
+  set to All when a colour arrives. A net that is given its colour before it is on the
+  board gets it when it arrives (Update PCB from Schematic).
+- The colour is written to the project file at once. KiCad's board save rewrites the
+  net colours from the nets the board has; the colours of nets the board does not have
+  are kept now (`pcbnew/pcbnew_config.cpp`), so saving the board before updating it
+  from the schematic does not lose them.
+- The other way: a colour set in the Appearance panel of the PCB editor goes to the
+  project when the board is saved, as in KiCad, and the schematic shows it from then on.
+
 ## Fabrication page (PCB editor)
 
 Everything that turns a finished board into files for the manufacturer is on one page of
@@ -365,7 +395,13 @@ of the editor and not as a pop-up window (`shell/kistudio_dialog_dock.cpp`):
   - finishing means OK when the user has clicked or typed anything in the dialog, so
     that nothing entered is lost, and Cancel when the dialog was only looked at. A
     dialog that refuses a value stays open and says why, as it does for its OK button.
-    Escape or Cancel is the way to drop what was entered;
+    Escape or Cancel is the way to drop what was entered. Escape cancels wherever the
+    keyboard is, in the dialog or elsewhere in the editor;
+  - the dialog must never wait where it cannot be answered. It becomes the pop-up
+    window it would have been without the dock, in the middle of the editor, when
+    its panel goes out of sight or has less room than the dialog needs (the window
+    was made smaller, the panel was hidden by a change of arrangement), and when two
+    clicks elsewhere in the editor could not finish it;
 - what the dialog opens in turn (the symbol chooser, the simulation model editor,
   messages) are pop-up windows in front of the workspace, and are answered first: a
   click elsewhere does nothing while one of them is open;
@@ -537,6 +573,11 @@ hides the panel.
     hidden), and the amount of dimming is KiCad's "high-contrast dimming factor"
     preference, so the Appearance panel and the preferences stay in step.
   - `LS` shows the active layer only (the same as 0 %).
+  - The strip has a dock row of its own, next to the drawing. KiCad's Net Inspector and
+    Search panels (View > Panels) dock at the bottom as well, in the row below it;
+    panels that share a row share its height, which would make the tabs as high as
+    those panels. A saved arrangement that has a panel in the tabs' row is put right
+    when the editor opens.
 - KiCad's Properties panel is presented as the Inspector ("PCB Inspector", "SCH Inspector")
   at the top of the right side. The schematic editor's Net Navigator and Selection Filter
   follow below it. Tool bars are not moved. A panel is moved only while it is still docked
@@ -763,8 +804,8 @@ in it, purging the package removes the empty directory too.
   enabled/checked states come from KiCad's own UI conditions.
 - Documents are opened and closed by KiCad's own actions and frames.
 
-Changes to upstream files are limited to fifteen hooks, each one `#include` and one
-call inside `#ifdef KISTUDIO_UI` (128 added lines in all):
+Changes to upstream files are limited to twenty hooks, each one `#include` and one
+call inside `#ifdef KISTUDIO_UI` (177 added lines in all):
 
 1. `CMakeLists.txt`: the `KISTUDIO_UI` option and `add_subdirectory( kistudio )`.
 2. `pcbnew/pcb_edit_frame.cpp`: one include and one call to `KISTUDIO::AttachPcbEditor`.
@@ -786,6 +827,14 @@ call inside `#ifdef KISTUDIO_UI` (128 added lines in all):
     that project. Started with a schematic, the workspace shows the schematic. When the
     file has no project the call returns false and the `else` it ends in skips KiCad's
     "not a project file" error: the workspace opens the file itself once it is up.
+16. `eeschema/sch_line.cpp`, `eeschema/sch_junction.cpp`, `eeschema/sch_label.cpp` and
+    `eeschema/sch_bus_entry.cpp` (hooks 16 to 19): one include and one call to
+    `KISTUDIO::NetColor` each, where the item takes the colour of its net class: the
+    colour its net was given with Net Color comes first.
+20. `pcbnew/pcbnew_config.cpp`: where saving the board rewrites the project's net
+    colours from the nets of the board, the colours of nets the board does not have
+    are kept (a net coloured in the schematic before the board was updated). This one
+    is a few lines in place, not a call.
 
 Configure with `-DKISTUDIO_UI=OFF` for a stock build.
 
@@ -817,6 +866,10 @@ faster; they are not tied to `KISTUDIO_UI` and are kept in the patch as plain ch
 | `KISTUDIO_CONFIRM_CLOSE=0` | Close tabs and the workspace without asking first |
 | `KISTUDIO_REFRESH_DISPLAY=0` | (WSL) the launcher never restarts the display server unasked |
 | `KISTUDIO_DEBUG=1` | Print ribbon and workspace diagnostics on stderr |
+
+`KISTUDIO_SPLIT`, `KISTUDIO_PENDING_SHEET` and `KISTUDIO_NET_COLORS_PENDING` are set by the
+program for itself while it runs (the editors are separate libraries of one process and
+pass these notes to each other); they are not switches.
 
 ## WSLg: pointer shape stops changing
 

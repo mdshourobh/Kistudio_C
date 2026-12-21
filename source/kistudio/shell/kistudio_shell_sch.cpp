@@ -19,12 +19,28 @@
 
 #include "shell/kistudio_workspace.h"
 
+#include <bitmaps.h>
+#include <connection_graph.h>
+#include <dialogs/dialog_color_picker.h>
+#include <pgm_base.h>
+#include <project.h>
+#include <project/net_settings.h>
+#include <project/project_file.h>
+#include <sch_connection.h>
 #include <sch_edit_frame.h>
+#include <sch_item.h>
 #include <sch_screen.h>
 #include <sch_sheet_path.h>
 #include <schematic.h>
+#include <settings/settings_manager.h>
 #include <tool/tool_manager.h>
 #include <tools/sch_actions.h>
+#include <tools/sch_selection_tool.h>
+#include <view/view.h>
+#include <widgets/wx_infobar.h>
+
+#include <map>
+#include <set>
 
 #include <wx/aui/framemanager.h>
 #include <wx/evtloop.h>
@@ -160,6 +176,156 @@ void KISTUDIO::AttachSheetNavigator( SCH_EDIT_FRAME* aFrame )
 }
 
 
+// ---------------------------------------------------------------------------------------
+// Net Color: one colour for a net, in the schematic and on the board
+// ---------------------------------------------------------------------------------------
+
+KIGFX::COLOR4D KISTUDIO::NetColor( const SCH_ITEM* aItem, const KIGFX::COLOR4D& aNetclassColor )
+{
+    const SCHEMATIC* schematic = aItem ? aItem->Schematic() : nullptr;
+
+    if( !schematic || !schematic->IsValid() )
+        return aNetclassColor;
+
+    const std::shared_ptr<NET_SETTINGS>& settings = schematic->Project().GetProjectFile().NetSettings();
+
+    // The usual case: no net of the project has a colour of its own.
+    if( !settings || settings->GetNetColorAssignments().empty() )
+        return aNetclassColor;
+
+    const SCH_CONNECTION* connection = aItem->Connection();
+
+    if( !connection || connection->IsBus() )
+        return aNetclassColor;
+
+    const std::map<wxString, KIGFX::COLOR4D>& colors = settings->GetNetColorAssignments();
+    auto                                      found = colors.find( connection->Name() );
+
+    if( found == colors.end() || found->second == KIGFX::COLOR4D::UNSPECIFIED )
+        return aNetclassColor;
+
+    // The schematic has no see-through colours.
+    KIGFX::COLOR4D color = found->second;
+    color.a = 1.0;
+    return color;
+}
+
+
+namespace
+{
+/// The nets of a connection: itself, or for a bus the nets it carries.
+void collectNets( const SCH_CONNECTION* aConnection, std::set<wxString>& aNets )
+{
+    if( !aConnection )
+        return;
+
+    if( !aConnection->IsBus() )
+    {
+        if( !aConnection->Name().IsEmpty() )
+            aNets.insert( aConnection->Name() );
+
+        return;
+    }
+
+    for( const std::shared_ptr<SCH_CONNECTION>& member : aConnection->Members() )
+        collectNets( member.get(), aNets );
+}
+
+
+/// Net Color: ask for a colour for the nets of what is selected and give it to them, in
+/// the project, where the board reads it too.  "Clear Color" in the dialog takes it away.
+void chooseNetColor( SCH_EDIT_FRAME* aFrame )
+{
+    SCH_SELECTION_TOOL* selectionTool =
+            aFrame->GetToolManager() ? aFrame->GetToolManager()->GetTool<SCH_SELECTION_TOOL>()
+                                     : nullptr;
+
+    if( !selectionTool || !aFrame->Schematic().IsValid() )
+        return;
+
+    std::set<wxString> nets;
+
+    for( EDA_ITEM* item : selectionTool->GetSelection() )
+    {
+        if( SCH_ITEM* schItem = dynamic_cast<SCH_ITEM*>( item ) )
+            collectNets( schItem->Connection(), nets );
+    }
+
+    if( nets.empty() )
+    {
+        aFrame->ShowInfoBarMsg( _( "Net Color: select a wire, a label or a pin of the net first." ),
+                                true );
+        return;
+    }
+
+    std::shared_ptr<NET_SETTINGS>& settings = aFrame->Prj().GetProjectFile().NetSettings();
+
+    if( !settings )
+        return;
+
+    // Start from the colour the (first) net has, or from a colour that stands out.
+    KIGFX::COLOR4D current( 1.0, 0.45, 0.0, 1.0 );
+
+    for( const wxString& net : nets )
+    {
+        auto found = settings->GetNetColorAssignments().find( net );
+
+        if( found != settings->GetNetColorAssignments().end()
+            && found->second != KIGFX::COLOR4D::UNSPECIFIED )
+        {
+            current = found->second;
+            break;
+        }
+    }
+
+    DIALOG_COLOR_PICKER dialog( aFrame, current, false, nullptr, KIGFX::COLOR4D::UNSPECIFIED );
+
+    dialog.SetTitle( nets.size() == 1 ? wxString::Format( _( "Color of Net %s" ), *nets.begin() )
+                                      : wxString::Format( _( "Color of %zu Nets" ), nets.size() ) );
+
+    if( dialog.ShowModal() != wxID_OK )
+        return;
+
+    const KIGFX::COLOR4D chosen = dialog.GetColor();
+
+    // The assignments with these nets changed.  A net without a colour has no entry.
+    std::map<wxString, KIGFX::COLOR4D> colors = settings->GetNetColorAssignments();
+
+    for( const wxString& net : nets )
+    {
+        if( chosen == KIGFX::COLOR4D::UNSPECIFIED )
+            colors.erase( net );
+        else
+            colors[net] = chosen;
+    }
+
+    settings->ClearNetColorAssignments();
+
+    for( const auto& [net, color] : colors )
+        settings->SetNetColorAssignment( net, color );
+
+    // In the project file now, so that it is there whichever editor is saved or closed first.
+    Pgm().GetSettingsManager().SaveProject();
+
+    // The PCB editor, when it is open, shows the colour on the board (kistudio_shell_pcb.cpp).
+    wxString pending;
+    wxGetEnv( NET_COLORS_PENDING_VARIABLE, &pending );
+
+    for( const wxString& net : nets )
+        pending << net << wxS( "\n" );
+
+    wxSetEnv( NET_COLORS_PENDING_VARIABLE, pending );
+
+    // The wires, junctions and labels of the nets are drawn again.
+    if( aFrame->GetCanvas() && aFrame->GetCanvas()->GetView() )
+    {
+        aFrame->GetCanvas()->GetView()->UpdateAllItems( KIGFX::REPAINT );
+        aFrame->GetCanvas()->Refresh();
+    }
+}
+} // namespace
+
+
 void KISTUDIO::AttachSchematicEditor( EDA_BASE_FRAME* aFrame, wxAuiManager& aAuiManager )
 {
     if( !ShellEnabled() )
@@ -198,6 +364,25 @@ void KISTUDIO::AttachSchematicEditor( EDA_BASE_FRAME* aFrame, wxAuiManager& aAui
         { _( "Outputs" ), { "eeschema.EditorControl.generateBOM", "common.Control.plot" } },
         { _( "Zoom" ), { "common.Control.zoomFitScreen" } },
     };
+
+    // Net Color: one colour for a net here and on the board.
+    if( SCH_EDIT_FRAME* editor = dynamic_cast<SCH_EDIT_FRAME*>( aFrame ) )
+    {
+        RIBBON_CUSTOM_BUTTON netColor;
+        netColor.group = _( "Inspect" );
+        netColor.label = _( "Net Color" );
+        netColor.help = _( "Give the net of the selected wire, label or pin a colour, in the "
+                           "schematic and on the board.  Clear Color in the colour dialog "
+                           "takes it away again" );
+        netColor.icon = BITMAPS::color_materials;
+        netColor.afterAction = "eeschema.InspectionTool.runERC";
+        netColor.onClick = [editor]()
+                           {
+                               // Once the click is over: the colour dialog waits.
+                               editor->CallAfter( [editor]() { chooseNetColor( editor ); } );
+                           };
+        options.customButtons.push_back( std::move( netColor ) );
+    }
 
     AttachShell( aFrame, aAuiManager, options );
 

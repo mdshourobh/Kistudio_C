@@ -175,6 +175,9 @@ namespace EMBED
         /// A mouse button or a key went down in the dialog.
         std::function<void()>                      usedDialog;
 
+        /// Escape was pressed while the keyboard was in the frame and not in the dialog.
+        std::function<void()>                      escapePressed;
+
         /// The window the frame is shown in (the workspace window, or the frame itself
         /// when it is detached) was asked to close.
         std::function<void()>                      closeRequested;

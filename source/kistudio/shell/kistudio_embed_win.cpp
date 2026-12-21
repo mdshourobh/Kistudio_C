@@ -472,6 +472,13 @@ void sortInput( MSG* aMessage, bool aTaken )
     if( aTaken && button && s_around.events.pressedOutside )
         s_around.events.pressedOutside( wxPoint( aMessage->pt.x, aMessage->pt.y ), button );
 
+    // Escape leaves the dialog wherever the keyboard is: the way out that is always there.
+    if( aTaken && message == WM_KEYDOWN && aMessage->wParam == VK_ESCAPE
+        && s_around.events.escapePressed )
+    {
+        s_around.events.escapePressed();
+    }
+
     aMessage->message = WM_NULL;
     aMessage->wParam = 0;
     aMessage->lParam = 0;

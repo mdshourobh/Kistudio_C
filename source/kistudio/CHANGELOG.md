@@ -4,6 +4,30 @@ The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux 
 the packages and the installers take it from there. Every delivered change raises it:
 the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
 
+## 0.8.0
+
+Schematic and PCB editors:
+- **Net Color** button on the schematic editor's Home page (Inspect group, after the
+  rule check): select a wire, a label or a pin, click it and choose a colour. The net is
+  drawn in that colour in the schematic (wires, junctions, labels, bus entries) and on
+  the board (tracks, pads, ratsnest), at once when the PCB tab is open. "Clear Color" in
+  the colour dialog takes it away. It is KiCad's own per-net colour of the project, the
+  one the PCB editor's Appearance panel shows under Nets, so a colour set there is drawn
+  in the schematic too.
+- A net's colour is kept when the board is saved before the net is on the board (KiCad
+  dropped the colours of nets the board did not have).
+
+PCB editor:
+- The layer tabs keep their height when the Net Inspector or the Search panel is opened
+  at the bottom (View > Panels): they shared a row with those panels and were stretched
+  to their height.
+
+Property dialogs docked:
+- A docked dialog can no longer hold the editor with nothing to click: Escape cancels it
+  wherever the keyboard is, and it becomes an ordinary pop-up window when its panel is
+  hidden or has less room than the dialog needs, or when two clicks elsewhere in the
+  editor could not finish it.
+
 ## 0.7.2
 
 All:

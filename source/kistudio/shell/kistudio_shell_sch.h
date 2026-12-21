@@ -18,10 +18,26 @@
 #ifndef KISTUDIO_SHELL_SCH_H
 #define KISTUDIO_SHELL_SCH_H
 
+#include <gal/color4d.h>
+
 class SCH_EDIT_FRAME;
+class SCH_ITEM;
 
 namespace KISTUDIO
 {
+
+/**
+ * The colour a connected item of the schematic (a wire, a junction, a label, a bus entry)
+ * is drawn in: the colour its net has been given with Net Color, or aNetclassColor, which
+ * is what KiCad draws it in, when the net has none.
+ *
+ * A net's colour is KiCad's own "net colour" of the project (net_settings.net_colors in the
+ * project file), the one the PCB editor's Appearance panel sets and shows.  KiCad's
+ * schematic editor does not look at it; with this it does, so a net has one colour in the
+ * schematic and on the board.  Called from the places the schematic items work out their
+ * colour.
+ */
+KIGFX::COLOR4D NetColor( const SCH_ITEM* aItem, const KIGFX::COLOR4D& aNetclassColor );
 
 /**
  * Let the schematic editor answer requests to show a particular sheet.
