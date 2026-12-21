@@ -45,6 +45,8 @@
 #include <view/view.h>
 #include <widgets/appearance_controls.h>
 
+#include "shell/kistudio_selection3d.h"
+
 #include <map>
 #include <set>
 
@@ -485,6 +487,54 @@ private:
     wxTimer            m_timer;
     std::set<wxString> m_waiting; ///< nets with a colour that the board did not have
 };
+
+
+const int SELECTION_3D_POLL_MS = 150;
+
+/**
+ * Has the 3D view drawn again when the selection or the highlighted nets of the PCB editor
+ * change, so that it shows them (kistudio_selection3d.cpp).  The 3D view otherwise draws
+ * only when it is moved or the board is reloaded.
+ */
+class SELECTION_3D_WATCH : public wxWindow
+{
+public:
+    explicit SELECTION_3D_WATCH( PCB_EDIT_FRAME* aFrame ) :
+            wxWindow( aFrame, wxID_ANY, wxDefaultPosition, wxSize( 0, 0 ) ),
+            m_frame( aFrame ),
+            m_signature( 0 )
+    {
+        Hide();
+
+        m_timer.SetOwner( this );
+        Bind( wxEVT_TIMER, &SELECTION_3D_WATCH::onTimer, this, m_timer.GetId() );
+        m_timer.Start( SELECTION_3D_POLL_MS );
+    }
+
+    ~SELECTION_3D_WATCH() override { m_timer.Stop(); }
+
+private:
+    void onTimer( wxTimerEvent& aEvent )
+    {
+        EDA_3D_VIEWER_FRAME* viewer = m_frame->Get3DViewerFrame();
+        EDA_3D_CANVAS*       canvas = viewer ? viewer->GetCanvas() : nullptr;
+
+        if( !canvas || !canvas->IsShownOnScreen() )
+            return;
+
+        const size_t signature = KISTUDIO::Selection3DSignature( m_frame->GetBoard() );
+
+        if( signature == m_signature )
+            return;
+
+        m_signature = signature;
+        canvas->Request_refresh();
+    }
+
+    PCB_EDIT_FRAME* m_frame;
+    wxTimer         m_timer;
+    size_t          m_signature; ///< of what the 3D view was last asked to show
+};
 } // namespace
 
 
@@ -646,6 +696,9 @@ void KISTUDIO::AttachPcbEditor( PCB_EDIT_FRAME* aFrame, wxAuiManager& aAuiManage
 
     // Colours given to nets in the schematic editor are shown on the board.
     new NET_COLOR_SYNC( aFrame );
+
+    // The selection is shown in the 3D view too.
+    new SELECTION_3D_WATCH( aFrame );
 
     // The board in 3D, in this tab, shows what the 2D board shows (and the other way).
     VIEW3D_FOLLOWER* follower = new VIEW3D_FOLLOWER( aFrame );

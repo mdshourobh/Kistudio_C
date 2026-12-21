@@ -4,6 +4,57 @@ The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux 
 the packages and the installers take it from there. Every delivered change raises it:
 the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
 
+## 0.10.0
+
+PCB editor and 3D view:
+- **The selection in 3D.** What is selected in the PCB editor (tracks, arcs, vias, pads,
+  zones, copper shapes, a whole net) and the highlighted nets are drawn over the 3D board
+  in the 3D view's selection colour (Preferences > 3D Viewer > Colors): solid where they
+  can be seen, and faintly through the parts and the board, so that a net can be followed
+  under the components as in the PCB editor. The 3D view follows the selection as it
+  changes, in the PCB tab (3D) and in the 3D Viewer. OpenGL rendering only (not the
+  raytracer).
+
+Property dialogs docked:
+- **The freeze with a docked dialog.** A dialog shown in the side panel could be left
+  waiting inside the editor while Windows took all input away from the editor, the
+  dialog included: the PCB tab no longer reacted to anything, the other tabs did (seen
+  with Footprint Properties, after clicking on the board again while it opened). A
+  guard now looks at the windows themselves a few times a second: a docked dialog that
+  cannot be reached for about a second is made reachable again, and becomes an ordinary
+  pop-up window if that does not help. Each time is noted in
+  `%TEMP%\kistudio-dialog-guard.log`.
+
+## 0.9.0
+
+Windows installer: KiStudio no longer needs KiCad on the PC.
+- **3D models**: a new component downloads KiCad's 3D models during setup (690 MB from
+  gitlab.com/kicad, 3.4 GB installed) into `share\kicad\3dmodels`, where KiCad looks for
+  them. With KiCad of the same series installed, its models are linked instead, as before
+  (the choice is on the Tasks page).
+- **Demo projects** and **translations** of KiCad are installed (new components), with the
+  toolkit's own translations of the standard dialogs.
+- **Python as KiCad's**: `python -m venv` works (the two programs it copies were missing,
+  so plugins of the new kind could not set up their environment), pip's commands work
+  wherever KiStudio is installed, and the packages of KiCad's Python are there: pip,
+  wheel, requests, Pillow, six, packaging, numpy, and kicad-python for KiCad's API.
+- **KiStudio Command Prompt** and KiCad's other programs (standalone editors, Gerber
+  Viewer, Calculator, Image Converter, Drawing Sheet Editor) in the Start menu.
+- The user's folders (`Documents\KiCad\<series>\projects`, `symbols`, `footprints`,
+  `3dmodels`, `template`, `plugins`, `scripting`, `3rdparty`) are made by setup, as KiCad
+  makes them; they are kept when KiStudio is removed.
+- **AI agents and MCP servers**: a task sets `KICAD_PYTHON`, `KICAD_CLI_PATH` and
+  `KICAD_APP_PATH`, where KiCad MCP servers look for KiCad; another turns on KiCad's API
+  server the first time each user starts KiStudio (Preferences > Plugins), through which
+  agents, kicad-python scripts and IPC plugins work in the open KiStudio. Uninstalling
+  removes the variables that name this KiStudio.
+- Setup lists what it installs on its first page, and everything it will do on the Ready
+  page (folders, variables, PATH).
+
+All:
+- The Python that plugins run with is a preference shared with an installed KiCad; when it
+  names a Python that is no longer there (KiCad was removed), KiStudio's own is used.
+
 ## 0.8.0
 
 Schematic and PCB editors:

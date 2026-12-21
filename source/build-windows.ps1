@@ -11,7 +11,10 @@
       - vcpkg (git), which downloads and builds KiCad's dependencies: wxWidgets, Python,
         OpenCASCADE, ngspice and about a hundred others,
       - KiCad's sources at the release tag, to which the KiStudio patch is applied,
-      - KiCad's symbol, footprint and template libraries at the same tag (git).
+      - KiCad's symbol, footprint and template libraries at the same tag (git),
+      - the Python packages KiCad's Windows package has, and kicad-python (pip).
+
+    The installer downloads KiCad's 3D models itself (690 MB), when they are chosen.
 
     The first run takes two to three hours on an eight-core PC, most of it for the
     dependencies, and about 40 GB of disk space.  Later runs reuse what is built.
@@ -162,7 +165,11 @@ $arguments = @(
     "-DCMAKE_INSTALL_PREFIX=$($Work -replace '\\', '/')/install",
     "-DSWIG_EXECUTABLE=$($swig -replace '\\', '/')",
     "-DKICAD_VERSION_EXTRA=kistudio-$kistudioVersion",
-    "-DKICAD_BUILD_QA_TESTS=OFF", "-DKICAD_BUILD_I18N=OFF", "-DKICAD_INSTALL_DEMOS=OFF",
+    "-DKICAD_BUILD_QA_TESTS=OFF", "-DKICAD_INSTALL_DEMOS=ON",
+    # KiCad's translations, made with the gettext tools vcpkg builds.
+    "-DKICAD_BUILD_I18N=ON",
+    "-DGETTEXT_MSGFMT_EXECUTABLE=$($Work -replace '\\', '/')/build/vcpkg_installed/$triplet/tools/gettext/bin/msgfmt.exe",
+    "-DGETTEXT_MSGMERGE_EXECUTABLE=$($Work -replace '\\', '/')/build/vcpkg_installed/$triplet/tools/gettext/bin/msgmerge.exe",
     "-DKICAD_SCRIPTING_WXPYTHON=ON", "-DKICAD_WIN32_DPI_AWARE=ON", "-DKISTUDIO_UI=ON"
 )
 $env:VCPKG_ROOT = $vcpkg
@@ -199,6 +206,56 @@ foreach ($library in @{ name = "kicad-symbols"; folder = "symbols" }, @{ name = 
     Invoke-InBuildEnvironment "cmake -G Ninja -S `"$checkout`" -B `"$Work\library-build\$($library.name)`" -DCMAKE_INSTALL_PREFIX=`"$Work\libraries`" -DPython3_EXECUTABLE=`"$($Work -replace '\\', '/')/install/bin/python.exe`" && cmake --build `"$Work\library-build\$($library.name)`" && cmake --install `"$Work\library-build\$($library.name)`"" "$Work\logs\$($library.name).log"
 }
 
+# --- what the installer lists ------------------------------------------------------------------
+# The first page of the installer lists what is installed, with the versions of this build.
+$python = "$Work\install\bin\python.exe"
+$pythonVersion = (& $python -c "import platform; print(platform.python_version())").Trim()
+# Only what is installed with KiStudio (not what the user installed for KiCad in Documents).
+$packages = & $python -m pip list --path "$Work\install\bin\Lib\site-packages" --format=freeze --disable-pip-version-check 2>$null | Sort-Object
+$wxVersion = (& $python -c "import wx; print(wx.version())" 2>$null)
+$contents = "$Work\install-contents.txt"
+$templates = (Get-ChildItem "$libraries\template" -Directory -ErrorAction SilentlyContinue).Count
+$symbolLibraries = (Get-ChildItem "$libraries\symbols" -ErrorAction SilentlyContinue).Count
+$footprintLibraries = (Get-ChildItem "$libraries\footprints" -Directory -ErrorAction SilentlyContinue).Count
+$demos = (Get-ChildItem "$Work\install\share\kicad\demos" -Directory -ErrorAction SilentlyContinue).Count
+$languages = (Get-ChildItem "$Work\install\share\kicad\internat" -Directory -ErrorAction SilentlyContinue).Count
+@(
+    "KiStudio $kistudioVersion is KiCad $kicadVersion with the KiStudio workspace. It is complete by itself:",
+    "KiCad does not have to be installed. This is what it puts on the PC.",
+    "",
+    "PROGRAMS (bin)",
+    "  KiStudio (kicad.exe): projects, schematic and PCB editors, 3D viewer and tools in one window",
+    "  eeschema, pcbnew, gerbview, pl_editor, pcb_calculator, bitmap2component: KiCad's programs",
+    "  kicad-cli: plots, Gerbers, drill files, BOM, netlists, ERC and DRC, STEP and 3D exports",
+    "  ngspice: the circuit simulator, with its code models",
+    "",
+    "PYTHON $pythonVersion (bin\python.exe, pythonw.exe), what KiCad's scripting and plugins run with",
+    "  pcbnew (KiCad's board API), wxPython $wxVersion, venv (virtual environments for IPC plugins)",
+    ($packages | ForEach-Object { "  $_" }),
+    "  'KiStudio Command Prompt' in the Start menu: kicad-cli, python and pip of this installation",
+    "",
+    "LIBRARIES (share\kicad), component 'KiCad's libraries'",
+    "  $symbolLibraries symbol libraries, $footprintLibraries footprint libraries, $templates project templates",
+    "",
+    "3D MODELS (share\kicad\3dmodels), component '3D models'",
+    "  7,256 STEP models of KiCad $kicadVersion, downloaded from gitlab.com/kicad during setup",
+    "  (690 MB download, 3.4 GB on disk). When KiCad $($kicadVersion.Substring(0, $kicadVersion.LastIndexOf('.'))) is installed on the PC, its models",
+    "  can be used instead, through a link, without downloading.",
+    "",
+    "DEMO PROJECTS (share\kicad\demos), component 'demo projects': $demos projects",
+    "TRANSLATIONS (share\kicad\internat), component 'translations': $languages languages",
+    "",
+    "YOUR FOLDERS (Documents\KiCad\$($kicadVersion.Substring(0, $kicadVersion.LastIndexOf('.'))))",
+    "  projects, symbols, footprints, 3dmodels, template, plugins, scripting, 3rdparty (kept on removal)",
+    "  Settings: %APPDATA%\kicad\$($kicadVersion.Substring(0, $kicadVersion.LastIndexOf('.'))), shared with an installed KiCad of the same series",
+    "",
+    "FOR SCRIPTS, AI AGENTS AND MCP SERVERS (chosen on the next pages)",
+    "  kicad, kicad-cli, pcbnew ... on the PATH (cmd folder)",
+    "  KICAD_PYTHON, KICAD_CLI_PATH, KICAD_APP_PATH: where KiCad MCP servers look for KiCad",
+    "  KiCad's API server turned on (Preferences > Plugins): agents work in the open KiStudio",
+    "  .kicad_pro, .kicad_sch and .kicad_pcb open in KiStudio"
+) | ForEach-Object { $_ } | Set-Content -Path $contents -Encoding UTF8
+
 # --- installer -------------------------------------------------------------------------------
 Step "Installer"
 $isccPlaces = @("$env:LOCALAPPDATA\Programs\Inno Setup 6", "${env:ProgramFiles(x86)}\Inno Setup 6", "$env:ProgramFiles\Inno Setup 6")
@@ -208,6 +265,7 @@ if (-not $iscc) { throw "Inno Setup is not found." }
 
 New-Item -ItemType Directory -Force -Path "$Work\dist" | Out-Null
 & $iscc /Qp "/DKiStudioVersion=$kistudioVersion" "/DKiCadVersion=$kicadVersion" "/DSourceDir=$Work\install" `
+        "/DPythonVersion=$pythonVersion" "/DContentsFile=$contents" `
         "/DLibrariesDir=$Work\libraries" "/DLicenseDir=$Source" "/DOutputDir=$Work\dist" `
         "$Source\kistudio\packaging\windows\kistudio.iss"
 if ($LASTEXITCODE -ne 0) { throw "The installer could not be made." }

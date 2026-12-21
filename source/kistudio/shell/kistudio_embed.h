@@ -193,6 +193,15 @@ namespace EMBED
 
     void StopWatchingAround();
 
+    /// True while aDialog is the dialog being watched (WatchAround).
+    bool IsWatching( wxTopLevelWindow* aDialog );
+
+    /// A dialog placed in aContainer that is shown and waits for an answer the user cannot
+    /// give: a window it is in does not take input (the program disabled it while it waits
+    /// for the dialog, and nothing keeps it reachable), and no other window of the program
+    /// is in front of it.  Null when there is none, and where this cannot happen.
+    wxTopLevelWindow* UnreachableDialogIn( wxWindow* aContainer );
+
     /// Start taking note of the close buttons of the program's windows, for
     /// CloseButtonPressed.
     void NoteCloseButtons();

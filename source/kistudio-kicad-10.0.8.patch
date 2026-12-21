@@ -547,6 +547,521 @@ index e516b61f0f..f6f46411ad 100644
      /**
       * The below automatically saves the project on exit, which is what we want to do if the project
       * already exists.  If the project doesn't already exist, we don't want to create it through
+diff --git a/kistudio/packaging/windows/api-on-first-start.txt b/kistudio/packaging/windows/api-on-first-start.txt
+new file mode 100644
+index 0000000000..312799d1f1
+--- /dev/null
++++ b/kistudio/packaging/windows/api-on-first-start.txt
+@@ -0,0 +1,6 @@
++KiStudio's installer was asked to turn on KiCad's API server.
++
++The first time each user starts KiStudio, Preferences > Plugins > "Enable KiCad API" is
++turned on once, so that plugins of the new kind (IPC API), scripts that use kicad-python
++and AI agents and MCP servers can work in the open KiStudio. It can be turned off there
++again, and stays off.
+diff --git a/kistudio/packaging/windows/kistudio-cmd.bat b/kistudio/packaging/windows/kistudio-cmd.bat
+new file mode 100644
+index 0000000000..bc03aa3102
+--- /dev/null
++++ b/kistudio/packaging/windows/kistudio-cmd.bat
+@@ -0,0 +1,45 @@
++@REM KiStudio Command Prompt: KiCad's commands and KiStudio's Python in this window.
++@REM
++@REM After KiCad's kicad-cmd.bat (Copyright (c) 2021 Mark Roszko, KiCad Developer Team).
++@REM
++@REM This program is free software; you can redistribute it and/or modify it under the
++@REM terms of the GNU General Public License as published by the Free Software Foundation;
++@REM either version 3 of the License, or (at your option) any later version.
++
++@echo off
++
++@REM This file is in bin\, next to the programs.
++set "_BIN_DIR=%~dp0"
++set KICAD_VERSION=
++
++@REM The series (10.0) names the user's folders.
++for /f "USEBACKQ" %%a in (`powershell -NoProfile -NoLogo "&{(Get-Item '%_BIN_DIR%kicad.exe').VersionInfo | %% {write-host ('{0}.{1}' -f $_.ProductMajorPart,$_.ProductMinorPart)}}"`) do (
++    set KICAD_VERSION=%%a
++)
++
++echo ************************************************
++echo * KiStudio Command Prompt (KiCad %KICAD_VERSION%)
++echo ************************************************
++
++@REM The Documents folder, which may have been moved (OneDrive).
++for /f "skip=2 tokens=2,*" %%A IN ('reg.exe query "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" /v "Personal"') do (
++    call set "_USER_DOCUMENTS_PATH=%%B"
++)
++
++@REM Where "pip install" puts the commands of the packages it adds for this user.
++set _PYTHON_USER_SCRIPTS_DIR=
++for /D %%A in ("%_USER_DOCUMENTS_PATH%\KiCad\%KICAD_VERSION%\3rdparty\Python3*") do (set "_PYTHON_USER_SCRIPTS_DIR=%%~A\Scripts")
++
++set "PATH=%_BIN_DIR%;%_PYTHON_USER_SCRIPTS_DIR%;%_BIN_DIR%Scripts;%PATH%"
++set "PYTHONHOME=%_BIN_DIR%"
++set PYTHONUTF8=1
++
++echo kicad-cli, python and pip are KiStudio's in this window.
++
++if defined KIPRJMOD (cd /d "%KIPRJMOD%") else (if exist "%_USER_DOCUMENTS_PATH%\KiCad\%KICAD_VERSION%" cd /d "%_USER_DOCUMENTS_PATH%\KiCad\%KICAD_VERSION%")
++
++set _BIN_DIR=
++set _USER_DOCUMENTS_PATH=
++set _PYTHON_USER_SCRIPTS_DIR=
++
++exit /B 0
+diff --git a/kistudio/shell/kistudio_selection3d.cpp b/kistudio/shell/kistudio_selection3d.cpp
+new file mode 100644
+index 0000000000..ccfbd1c387
+--- /dev/null
++++ b/kistudio/shell/kistudio_selection3d.cpp
+@@ -0,0 +1,363 @@
++/*
++ * KiStudio shell for KiCad: what is selected in the PCB editor, shown in the 3D view.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along
++ * with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#include <kicad_gl/kiglad.h> // Must be included first
++
++#include "shell/kistudio_selection3d.h"
++
++#include <3d_canvas/board_adapter.h>
++#include <3d_viewer/eda_3d_viewer_settings.h>
++#include <board.h>
++#include <board_design_settings.h>
++#include <footprint.h>
++#include <gal/3d/camera.h>
++#include <geometry/shape_poly_set.h>
++#include <lset.h>
++#include <pad.h>
++#include <pcb_shape.h>
++#include <pcb_track.h>
++#include <zone.h>
++
++#include <glm/gtc/type_ptr.hpp>
++
++#include <algorithm>
++#include <functional>
++#include <set>
++#include <vector>
++
++namespace
++{
++
++/// Opacity of the selection where the parts or the board are in front of it.
++const float THROUGH_ALPHA = 0.30f;
++
++/// Opacity of the selection where it can be seen.
++const float SEEN_ALPHA = 0.85f;
++
++
++/// The triangles of the selection on one copper layer, in 3D units.
++struct LAYER_SHAPES
++{
++    std::vector<float> vertices; ///< x, y, z of each corner
++};
++
++
++struct SELECTION_CACHE
++{
++    const BOARD*              board = nullptr;
++    size_t                    signature = 0;
++    std::vector<LAYER_SHAPES> layers;
++};
++
++
++SELECTION_CACHE& cache()
++{
++    static SELECTION_CACHE theCache;
++    return theCache;
++}
++
++
++/// Whether an item of the board is shown: selected, or on a highlighted net.
++bool isShown( const BOARD_CONNECTED_ITEM* aItem, const std::set<int>* aNets )
++{
++    if( aItem->IsSelected() )
++        return true;
++
++    return aNets && aItem->GetNetCode() > 0 && aNets->count( aItem->GetNetCode() ) > 0;
++}
++
++
++/// Every copper item of the board that is shown.
++void forEachShown( const BOARD* aBoard, const std::function<void( const BOARD_ITEM* )>& aFunction )
++{
++    const std::set<int>* nets = aBoard->IsHighLightNetON() ? &aBoard->GetHighLightNetCodes()
++                                                            : nullptr;
++
++    if( nets && nets->empty() )
++        nets = nullptr;
++
++    for( const PCB_TRACK* track : aBoard->Tracks() )
++    {
++        if( isShown( track, nets ) )
++            aFunction( track );
++    }
++
++    for( const FOOTPRINT* footprint : aBoard->Footprints() )
++    {
++        for( const PAD* pad : footprint->Pads() )
++        {
++            if( isShown( pad, nets ) )
++                aFunction( pad );
++        }
++    }
++
++    for( const ZONE* zone : aBoard->Zones() )
++    {
++        if( zone->IsOnCopperLayer() && !zone->GetIsRuleArea() && isShown( zone, nets ) )
++            aFunction( zone );
++    }
++
++    for( const BOARD_ITEM* drawing : aBoard->Drawings() )
++    {
++        if( drawing->Type() != PCB_SHAPE_T || !drawing->IsOnCopperLayer() )
++            continue;
++
++        if( isShown( static_cast<const PCB_SHAPE*>( drawing ), nets ) )
++            aFunction( drawing );
++    }
++}
++
++
++/// The outline of an item on one copper layer, added to aShapes.
++void addOutline( const BOARD_ITEM* aItem, PCB_LAYER_ID aLayer, int aMaxError, SHAPE_POLY_SET& aShapes )
++{
++    switch( aItem->Type() )
++    {
++    case PCB_VIA_T:
++        if( static_cast<const PCB_VIA*>( aItem )->FlashLayer( aLayer ) )
++            aItem->TransformShapeToPolygon( aShapes, aLayer, 0, aMaxError, ERROR_INSIDE );
++
++        break;
++
++    case PCB_TRACE_T:
++    case PCB_ARC_T:
++        if( aItem->GetLayer() == aLayer )
++            aItem->TransformShapeToPolygon( aShapes, aLayer, 0, aMaxError, ERROR_INSIDE );
++
++        break;
++
++    case PCB_PAD_T:
++        if( aItem->IsOnLayer( aLayer ) && static_cast<const PAD*>( aItem )->FlashLayer( aLayer ) )
++            aItem->TransformShapeToPolygon( aShapes, aLayer, 0, aMaxError, ERROR_INSIDE );
++
++        break;
++
++    case PCB_ZONE_T:
++        if( aItem->IsOnLayer( aLayer ) )
++        {
++            std::shared_ptr<SHAPE_POLY_SET> fill =
++                    static_cast<const ZONE*>( aItem )->GetFilledPolysList( aLayer );
++
++            if( fill )
++                aShapes.Append( *fill );
++        }
++
++        break;
++
++    default:
++        if( aItem->IsOnLayer( aLayer ) )
++            aItem->TransformShapeToPolygon( aShapes, aLayer, 0, aMaxError, ERROR_INSIDE );
++
++        break;
++    }
++}
++
++
++/// The height the selection on a copper layer is drawn at: just outside the board on the
++/// outer layers (over the solder mask and the silk screen), in the middle of the copper
++/// on the inner ones.
++float heightOf( const BOARD_ADAPTER& aAdapter, PCB_LAYER_ID aLayer )
++{
++    const float clearance = aAdapter.GetNonCopperLayerThickness() * 0.5f;
++
++    if( aLayer == F_Cu )
++    {
++        float top = aAdapter.GetLayerTopZPos( F_Cu );
++
++        for( PCB_LAYER_ID layer : { F_Mask, F_SilkS, F_Paste } )
++            top = std::max( { top, aAdapter.GetLayerTopZPos( layer ), aAdapter.GetLayerBottomZPos( layer ) } );
++
++        return top + clearance;
++    }
++
++    if( aLayer == B_Cu )
++    {
++        float bottom = aAdapter.GetLayerBottomZPos( B_Cu );
++
++        for( PCB_LAYER_ID layer : { B_Mask, B_SilkS, B_Paste } )
++            bottom = std::min( { bottom, aAdapter.GetLayerTopZPos( layer ), aAdapter.GetLayerBottomZPos( layer ) } );
++
++        return bottom - clearance;
++    }
++
++    return ( aAdapter.GetLayerTopZPos( aLayer ) + aAdapter.GetLayerBottomZPos( aLayer ) ) / 2.0f;
++}
++
++
++/// Work out the triangles of the selection, layer by layer.
++void build( const BOARD_ADAPTER& aAdapter, const BOARD* aBoard, SELECTION_CACHE& aCache )
++{
++    aCache.layers.clear();
++
++    std::vector<const BOARD_ITEM*> items;
++    forEachShown( aBoard, [&]( const BOARD_ITEM* aItem ) { items.push_back( aItem ); } );
++
++    if( items.empty() )
++        return;
++
++    const int    maxError = aBoard->GetDesignSettings().m_MaxError;
++    const double scale = aAdapter.BiuTo3dUnits();
++
++    for( PCB_LAYER_ID layer : aBoard->GetEnabledLayers().CuStack() )
++    {
++        SHAPE_POLY_SET shapes;
++
++        for( const BOARD_ITEM* item : items )
++            addOutline( item, layer, maxError, shapes );
++
++        if( shapes.OutlineCount() == 0 )
++            continue;
++
++        shapes.Simplify();
++        shapes.CacheTriangulation();
++
++        const float  z = heightOf( aAdapter, layer );
++        LAYER_SHAPES result;
++
++        for( unsigned int ii = 0; ii < shapes.TriangulatedPolyCount(); ++ii )
++        {
++            const SHAPE_POLY_SET::TRIANGULATED_POLYGON* polygon = shapes.TriangulatedPolygon( ii );
++
++            for( size_t jj = 0; jj < polygon->GetTriangleCount(); ++jj )
++            {
++                VECTOR2I corners[3];
++                polygon->GetTriangle( jj, corners[0], corners[1], corners[2] );
++
++                for( const VECTOR2I& corner : corners )
++                {
++                    // The 3D view's axes: x as on the board, y upwards.
++                    result.vertices.push_back( static_cast<float>( corner.x * scale ) );
++                    result.vertices.push_back( static_cast<float>( -corner.y * scale ) );
++                    result.vertices.push_back( z );
++                }
++            }
++        }
++
++        if( !result.vertices.empty() )
++            aCache.layers.push_back( std::move( result ) );
++    }
++}
++
++
++void drawTriangles( const SELECTION_CACHE& aCache )
++{
++    for( const LAYER_SHAPES& layer : aCache.layers )
++    {
++        glVertexPointer( 3, GL_FLOAT, 0, layer.vertices.data() );
++        glDrawArrays( GL_TRIANGLES, 0, static_cast<GLsizei>( layer.vertices.size() / 3 ) );
++    }
++}
++
++} // namespace
++
++
++size_t KISTUDIO::Selection3DSignature( const BOARD* aBoard )
++{
++    if( !aBoard )
++        return 0;
++
++    size_t signature = 0;
++    size_t count = 0;
++
++    forEachShown( aBoard,
++                  [&]( const BOARD_ITEM* aItem )
++                  {
++                      signature = signature * 1000003u ^ std::hash<const void*>()( aItem );
++                      ++count;
++                  } );
++
++    if( count == 0 )
++        return 0;
++
++    // A moved, changed or refilled item changes the board's time stamp.
++    signature = signature * 1000003u ^ static_cast<size_t>( aBoard->GetTimeStamp() );
++    return signature == 0 ? 1 : signature;
++}
++
++
++void KISTUDIO::DrawSelection3D( const BOARD_ADAPTER& aAdapter, const CAMERA& aCamera )
++{
++    const BOARD* board = aAdapter.GetBoard();
++
++    // Not in footprint previews: only the board view has a selection.
++    if( !board || !aAdapter.m_IsBoardView )
++        return;
++
++    SELECTION_CACHE& shown = cache();
++    const size_t     signature = Selection3DSignature( board );
++
++    if( signature == 0 )
++    {
++        shown.board = board;
++        shown.signature = 0;
++        shown.layers.clear();
++        return;
++    }
++
++    if( shown.board != board || shown.signature != signature )
++    {
++        shown.board = board;
++        shown.signature = signature;
++        build( aAdapter, board, shown );
++    }
++
++    if( shown.layers.empty() )
++        return;
++
++    const KIGFX::COLOR4D color = aAdapter.m_Cfg ? aAdapter.m_Cfg->m_Render.opengl_selection_color
++                                                : KIGFX::COLOR4D( 0.0, 1.0, 0.0, 1.0 );
++
++    glPushAttrib( GL_ALL_ATTRIB_BITS );
++    glPushClientAttrib( GL_CLIENT_VERTEX_ARRAY_BIT );
++
++    glMatrixMode( GL_PROJECTION );
++    glPushMatrix();
++    glLoadMatrixf( glm::value_ptr( aCamera.GetProjectionMatrix() ) );
++    glMatrixMode( GL_MODELVIEW );
++    glPushMatrix();
++    glLoadMatrixf( glm::value_ptr( aCamera.GetViewMatrix() ) );
++
++    glDisable( GL_LIGHTING );
++    glDisable( GL_TEXTURE_2D );
++    glDisable( GL_CULL_FACE );
++    glEnable( GL_BLEND );
++    glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++    glDepthMask( GL_FALSE );
++    glEnableClientState( GL_VERTEX_ARRAY );
++
++    // Through the parts and the board: faint.
++    glDisable( GL_DEPTH_TEST );
++    glColor4d( color.r, color.g, color.b, THROUGH_ALPHA );
++    drawTriangles( shown );
++
++    // Where it can be seen: nearly solid.
++    glEnable( GL_DEPTH_TEST );
++    glDepthFunc( GL_LEQUAL );
++    glEnable( GL_POLYGON_OFFSET_FILL );
++    glPolygonOffset( -1.0f, -8.0f );
++    glColor4d( color.r, color.g, color.b, SEEN_ALPHA );
++    drawTriangles( shown );
++
++    glMatrixMode( GL_MODELVIEW );
++    glPopMatrix();
++    glMatrixMode( GL_PROJECTION );
++    glPopMatrix();
++    glMatrixMode( GL_MODELVIEW );
++
++    glPopClientAttrib();
++    glPopAttrib();
++}
+diff --git a/kistudio/shell/kistudio_selection3d.h b/kistudio/shell/kistudio_selection3d.h
+new file mode 100644
+index 0000000000..5ea94afa5d
+--- /dev/null
++++ b/kistudio/shell/kistudio_selection3d.h
+@@ -0,0 +1,50 @@
++/*
++ * KiStudio shell for KiCad: what is selected in the PCB editor, shown in the 3D view.
++ *
++ * This program is free software: you can redistribute it and/or modify it
++ * under the terms of the GNU General Public License as published by the
++ * Free Software Foundation, either version 3 of the License, or (at your
++ * option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License along
++ * with this program.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++#ifndef KISTUDIO_SELECTION3D_H
++#define KISTUDIO_SELECTION3D_H
++
++#include <cstddef>
++
++class BOARD;
++class BOARD_ADAPTER;
++class CAMERA;
++
++namespace KISTUDIO
++{
++
++/**
++ * Draw over the 3D board the copper of what is selected in the PCB editor (tracks, arcs,
++ * vias, pads, zones, copper shapes) and of the nets highlighted there, in the 3D view's
++ * selection colour: solid where it can be seen, and faintly through the parts and the
++ * board, so that a net can be followed under the components as it is in the PCB editor.
++ *
++ * KiCad's 3D view shows a selected footprint by tinting its model, and nothing else of the
++ * selection.  Called by the OpenGL renderer once the board and the models are drawn; the
++ * shapes are worked out again only when the selection or the board changes.
++ */
++void DrawSelection3D( const BOARD_ADAPTER& aAdapter, const CAMERA& aCamera );
++
++/**
++ * A number that changes when what DrawSelection3D draws changes: the selection, the
++ * highlighted nets, or the board.  0 when nothing is selected or highlighted.
++ */
++size_t Selection3DSignature( const BOARD* aBoard );
++
++} // namespace KISTUDIO
++
++#endif // KISTUDIO_SELECTION3D_H
+diff --git a/3d-viewer/3d_rendering/opengl/render_3d_opengl.cpp b/3d-viewer/3d_rendering/opengl/render_3d_opengl.cpp
+index 257df0c689..e9e894a320 100644
+--- a/3d-viewer/3d_rendering/opengl/render_3d_opengl.cpp
++++ b/3d-viewer/3d_rendering/opengl/render_3d_opengl.cpp
+@@ -45,6 +45,10 @@
+ 
+ #include <base_units.h>
+ 
++#ifdef KISTUDIO_UI
++#include <shell/kistudio_selection3d.h>
++#endif
++
+ /**
+  * Scale conversion from 3d model units to pcb units
+  */
+@@ -850,6 +854,11 @@ bool RENDER_3D_OPENGL::Redraw( bool aIsMoving, REPORTER* aStatusReporter,
+ 
+     glDepthMask( GL_TRUE );
+ 
++#ifdef KISTUDIO_UI
++    // KiStudio: the selection and the highlighted nets of the PCB editor, over the board.
++    KISTUDIO::DrawSelection3D( m_boardAdapter, m_camera );
++#endif
++
+     // Render Grid
+     if( cfg.grid_type != GRID3D_TYPE::NONE )
+     {
 diff --git a/eeschema/sch_edit_frame.cpp b/eeschema/sch_edit_frame.cpp
 index 82bb8deb32..0719d8708d 100644
 --- a/eeschema/sch_edit_frame.cpp
@@ -774,15 +1289,66 @@ index 3326652b98..4b851bdafd 100644
      else if( aEvent.IsAction( &KICAD_MANAGER_ACTIONS::convertImage ) )
 diff --git a/kistudio/CHANGELOG.md b/kistudio/CHANGELOG.md
 new file mode 100644
-index 0000000000..85312a6cea
+index 0000000000..cee8e0ae9f
 --- /dev/null
 +++ b/kistudio/CHANGELOG.md
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,219 @@
 +# KiStudio changes
 +
 +The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux launcher,
 +the packages and the installers take it from there. Every delivered change raises it:
 +the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
++
++## 0.10.0
++
++PCB editor and 3D view:
++- **The selection in 3D.** What is selected in the PCB editor (tracks, arcs, vias, pads,
++  zones, copper shapes, a whole net) and the highlighted nets are drawn over the 3D board
++  in the 3D view's selection colour (Preferences > 3D Viewer > Colors): solid where they
++  can be seen, and faintly through the parts and the board, so that a net can be followed
++  under the components as in the PCB editor. The 3D view follows the selection as it
++  changes, in the PCB tab (3D) and in the 3D Viewer. OpenGL rendering only (not the
++  raytracer).
++
++Property dialogs docked:
++- **The freeze with a docked dialog.** A dialog shown in the side panel could be left
++  waiting inside the editor while Windows took all input away from the editor, the
++  dialog included: the PCB tab no longer reacted to anything, the other tabs did (seen
++  with Footprint Properties, after clicking on the board again while it opened). A
++  guard now looks at the windows themselves a few times a second: a docked dialog that
++  cannot be reached for about a second is made reachable again, and becomes an ordinary
++  pop-up window if that does not help. Each time is noted in
++  `%TEMP%\kistudio-dialog-guard.log`.
++
++## 0.9.0
++
++Windows installer: KiStudio no longer needs KiCad on the PC.
++- **3D models**: a new component downloads KiCad's 3D models during setup (690 MB from
++  gitlab.com/kicad, 3.4 GB installed) into `share\kicad\3dmodels`, where KiCad looks for
++  them. With KiCad of the same series installed, its models are linked instead, as before
++  (the choice is on the Tasks page).
++- **Demo projects** and **translations** of KiCad are installed (new components), with the
++  toolkit's own translations of the standard dialogs.
++- **Python as KiCad's**: `python -m venv` works (the two programs it copies were missing,
++  so plugins of the new kind could not set up their environment), pip's commands work
++  wherever KiStudio is installed, and the packages of KiCad's Python are there: pip,
++  wheel, requests, Pillow, six, packaging, numpy, and kicad-python for KiCad's API.
++- **KiStudio Command Prompt** and KiCad's other programs (standalone editors, Gerber
++  Viewer, Calculator, Image Converter, Drawing Sheet Editor) in the Start menu.
++- The user's folders (`Documents\KiCad\<series>\projects`, `symbols`, `footprints`,
++  `3dmodels`, `template`, `plugins`, `scripting`, `3rdparty`) are made by setup, as KiCad
++  makes them; they are kept when KiStudio is removed.
++- **AI agents and MCP servers**: a task sets `KICAD_PYTHON`, `KICAD_CLI_PATH` and
++  `KICAD_APP_PATH`, where KiCad MCP servers look for KiCad; another turns on KiCad's API
++  server the first time each user starts KiStudio (Preferences > Plugins), through which
++  agents, kicad-python scripts and IPC plugins work in the open KiStudio. Uninstalling
++  removes the variables that name this KiStudio.
++- Setup lists what it installs on its first page, and everything it will do on the Ready
++  page (folders, variables, PATH).
++
++All:
++- The Python that plugins run with is a preference shared with an installed KiCad; when it
++  names a Python that is no longer there (KiCad was removed), KiStudio's own is used.
 +
 +## 0.8.0
 +
@@ -948,10 +1514,10 @@ index 0000000000..85312a6cea
 +WSL) and Windows.
 diff --git a/kistudio/CMakeLists.txt b/kistudio/CMakeLists.txt
 new file mode 100644
-index 0000000000..b550fdf6a0
+index 0000000000..1aea820c34
 --- /dev/null
 +++ b/kistudio/CMakeLists.txt
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,320 @@
 +# KiStudio shell: ribbon UI, single-workspace document tabs, layer tabs and theme layered
 +# on top of the stock KiCad programs.
 +#
@@ -1091,6 +1657,16 @@ index 0000000000..b550fdf6a0
 +# dependency here carries the shell into both.
 +target_compile_definitions( 3d-viewer PRIVATE KISTUDIO_UI )
 +target_link_libraries( 3d-viewer PRIVATE kistudio_shell )
++
++# The selection of the PCB editor drawn in the 3D view; it needs the 3D viewer's headers
++# and OpenGL loader, so it is built as part of that library.
++set( KISTUDIO_3D_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/shell/kistudio_selection3d.cpp )
++target_sources( 3d-viewer PRIVATE ${KISTUDIO_3D_SRCS} )
++set_source_files_properties( ${KISTUDIO_3D_SRCS}
++    TARGET_DIRECTORY 3d-viewer
++    PROPERTIES SKIP_PRECOMPILE_HEADERS ON
++    )
++target_include_directories( 3d-viewer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} )
 +
 +# KiCad's other editors and tools as tabs of the workspace.  The symbol editor and the
 +# footprint editor are part of the schematic and PCB modules above.  The Gerber viewer,
@@ -1264,10 +1840,10 @@ index 0000000000..b550fdf6a0
 +endif()
 diff --git a/kistudio/README.md b/kistudio/README.md
 new file mode 100644
-index 0000000000..14e9f166ad
+index 0000000000..581d37e0fb
 --- /dev/null
 +++ b/kistudio/README.md
-@@ -0,0 +1,897 @@
+@@ -0,0 +1,954 @@
 +# KiStudio shell
 +
 +A thin layer on top of stock KiCad that gives its programs a ribbon interface and presents
@@ -1672,6 +2248,14 @@ index 0000000000..14e9f166ad
 +    its panel goes out of sight or has less room than the dialog needs (the window
 +    was made smaller, the panel was hidden by a change of arrangement), and when two
 +    clicks elsewhere in the editor could not finish it;
++  - a guard looks a few times a second at the windows themselves, whatever the dock
++    believes (`EMBED::UnreachableDialogIn`): a docked dialog that is shown and waiting
++    while a window it is in takes no input (the editor's frame, disabled by KiCad while
++    it waits) and nothing else of the program is in front, for about a second, has the
++    watch that keeps it reachable set up again; if it is still unreachable after that,
++    it becomes a pop-up window. This is what was left of the freeze in which the PCB
++    tab took no input at all while a dialog waited in the side panel. Each time is
++    noted in `kistudio-dialog-guard.log` in the temporary folder;
 +- what the dialog opens in turn (the symbol chooser, the simulation model editor,
 +  messages) are pop-up windows in front of the workspace, and are answered first: a
 +  click elsewhere does nothing while one of them is open;
@@ -1736,6 +2320,24 @@ index 0000000000..14e9f166ad
 +  window of its own like the others.
 +- Where frames are not hosted (`KISTUDIO_EMBED=0`, other platforms) the project manager
 +  starts the separate programs as stock KiCad does.
++
++## The selection in 3D
++
++KiCad's 3D view shows a selected footprint by tinting its model and nothing else of the
++selection. Here the copper of what is selected in the PCB editor (tracks, arcs, vias, pads,
++zones, copper shapes; selecting a net selects them all) and of the highlighted nets
++(`` ` ``, Highlight Net) is drawn over the 3D board (`shell/kistudio_selection3d.cpp`):
++
++- in the 3D view's selection colour, on the outer layers just outside the board (over the
++  solder mask and the silk screen), on the inner layers in the middle of their copper;
++- solid where it can be seen, and at 30 % through what is in front of it, the parts and
++  the board, so that a net is followed under the components and on the inner layers as
++  in the PCB editor;
++- the shapes are worked out again only when the selection, the highlighted nets or the
++  board change; the PCB editor looks about seven times a second whether they did and has
++  the 3D view (in the PCB tab or the 3D Viewer) drawn again;
++- the OpenGL renderer only, through one hook in `render_3d_opengl.cpp`; the raytracer
++  renders as before.
 +
 +## The board in 3D, in the PCB tab
 +
@@ -1956,6 +2558,10 @@ index 0000000000..14e9f166ad
 +and can be changed back in KiCad's preferences; `kistudio_defaults.txt` in the settings
 +folder records what has been applied.
 +
++- KiCad's API server is on (Preferences > Plugins > Enable KiCad API) when the installer
++  was asked for it; it leaves `share\kicad\resources\kistudio\api-on-first-start.txt`.
++- The Python that IPC plugins run with is KiStudio's when the saved one no longer exists
++  (checked at every start, Windows).
 +- The mouse wheel zooms about the pointer ("Center and warp cursor on zoom" off). KiCad's
 +  default centres the view on the pointer and moves the pointer to the centre of the
 +  canvas; where a program cannot move the pointer (Wayland, WSLg) every further step then
@@ -2024,13 +2630,38 @@ index 0000000000..14e9f166ad
 +  for it and return its exit code. `cmd\` is what the installer puts on the PATH, so
 +  that KiCad's commands are found without `bin\`, which also holds `python.exe` and the
 +  dependencies' DLLs, being on it;
++- `assemble-runtime.ps1` also completes Python as KiCad's own package has it: the two
++  programs `python -m venv` copies (`venvlauncher.exe`, `venvwlauncher.exe`; without them
++  plugins of the new kind cannot make their environment), and with pip the packages
++  KiCad's Python has (pip, wheel, requests, Pillow, six, packaging) plus `kicad-python`,
++  the client of KiCad's API. pip's own `pip.exe` has the build's Python written into it,
++  so `bin\Scripts` gets `pip.bat`/`pip3.bat` that start the Python next to them. It adds
++  `kistudio-cmd.bat` (KiCad's `kicad-cmd.bat`: a command prompt with kicad-cli, python
++  and pip of the installation) and the toolkit's translations;
++- the build has KiCad's translations (`KICAD_BUILD_I18N`, with vcpkg's gettext) and demo
++  projects (`KICAD_INSTALL_DEMOS`);
 +- `kistudio.iss` is the installer (Inno Setup): for one user without administrator
-+  rights or for all users; the program and KiCad's libraries; optionally the PATH, the
-+  file types (`.kicad_pro`, `.kicad_sch`, `.kicad_pcb` open the workspace with their
-+  project; "Open with" lists them as "KiStudio", through `FriendlyAppName`, apart from an
-+  installed KiCad's programs) and a link (a junction, nothing is copied) to the 3D models of an installed
-+  KiCad of the same series. The uninstaller removes the link itself and never what it
-+  leads to.
++  rights or for all users. Its first page lists what is installed, with the versions of
++  the build (`install-contents.txt`, written by `build-windows.ps1`), and the Ready page
++  everything setup will do. Components: the program; KiCad's libraries; KiCad's 3D
++  models, **downloaded during setup** (the archive of the `kicad-packages3D` repository at
++  the release tag, 690 MB, unpacked by setup into `share\kicad\3dmodels`; 3.4 GB is too
++  much to pack); the demo projects; the translations. Tasks: the PATH; the file types
++  (`.kicad_pro`, `.kicad_sch`, `.kicad_pcb` open the workspace with their project; "Open
++  with" lists them as "KiStudio", through `FriendlyAppName`, apart from an installed
++  KiCad's programs); `KICAD_PYTHON`, `KICAD_CLI_PATH` and `KICAD_APP_PATH` for AI agents
++  and MCP servers; KiCad's API server; a link (a junction, nothing is copied) to the 3D
++  models of an installed KiCad of the same series instead of the download; Start menu
++  entries for the Command Prompt and KiCad's other programs. With KiCad installed, the
++  link is the default and the variables are not set, so that agents keep finding that
++  KiCad. Setup also makes the user's folders under `Documents\KiCad\<series>`, as KiCad
++  does when it starts. The uninstaller removes the link itself and never what it leads
++  to, the variables only when they name this installation, and never the user's folders.
++
++  MCP servers find KiStudio as follows: mixelpixx's KiCAD-MCP-Server through
++  `KICAD_PYTHON` (and the uninstall entry, whose name contains "KiCad"); lamaalrajih's
++  kicad-mcp through `KICAD_CLI_PATH` or `kicad-cli` on the PATH; tools that use KiCad's
++  API (kicad-python) through the API server, which has to be on.
 +
 +Windows starts `bin\kicad.exe`; the `kistudio` launcher script is for Linux sessions.
 +The light or dark look follows Windows through KiCad's own handling of it. Settings are
@@ -2074,8 +2705,8 @@ index 0000000000..14e9f166ad
 +  enabled/checked states come from KiCad's own UI conditions.
 +- Documents are opened and closed by KiCad's own actions and frames.
 +
-+Changes to upstream files are limited to twenty hooks, each one `#include` and one
-+call inside `#ifdef KISTUDIO_UI` (177 added lines in all):
++Changes to upstream files are limited to twenty-one hooks, each one `#include` and one
++call inside `#ifdef KISTUDIO_UI` (186 added lines in all):
 +
 +1. `CMakeLists.txt`: the `KISTUDIO_UI` option and `add_subdirectory( kistudio )`.
 +2. `pcbnew/pcb_edit_frame.cpp`: one include and one call to `KISTUDIO::AttachPcbEditor`.
@@ -2105,6 +2736,8 @@ index 0000000000..14e9f166ad
 +    colours from the nets of the board, the colours of nets the board does not have
 +    are kept (a net coloured in the schematic before the board was updated). This one
 +    is a few lines in place, not a call.
++21. `3d-viewer/3d_rendering/opengl/render_3d_opengl.cpp`: one include and one call to
++    `KISTUDIO::DrawSelection3D`, after the models, before the grid.
 +
 +Configure with `-DKISTUDIO_UI=OFF` for a stock build.
 +
@@ -2167,11 +2800,11 @@ index 0000000000..14e9f166ad
 +desktop's light/dark setting while running; translations of the new strings.
 diff --git a/kistudio/VERSION.txt b/kistudio/VERSION.txt
 new file mode 100644
-index 0000000000..a3df0a6959
+index 0000000000..78bc1abd14
 --- /dev/null
 +++ b/kistudio/VERSION.txt
 @@ -0,0 +1 @@
-+0.8.0
++0.10.0
 diff --git a/kistudio/packaging/deb/build-deb.sh b/kistudio/packaging/deb/build-deb.sh
 new file mode 100755
 index 0000000000..3c0c9e2c1b
@@ -2575,15 +3208,16 @@ index 0000000000..fd50364719
 +exit 0
 diff --git a/kistudio/packaging/windows/assemble-runtime.ps1 b/kistudio/packaging/windows/assemble-runtime.ps1
 new file mode 100644
-index 0000000000..3344c3ec0f
+index 0000000000..ebd1b0f686
 --- /dev/null
 +++ b/kistudio/packaging/windows/assemble-runtime.ps1
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,99 @@
 +<#
 +.SYNOPSIS
 +    Completes an installed KiStudio tree on Windows with what KiCad's install step leaves
 +    out: the libraries KiCad was built against (from vcpkg), Python with its standard
-+    library and wxPython, ngspice's code models and the font configuration.
++    library and wxPython, the Python packages KiCad's Windows package has, ngspice's code
++    models, the font configuration and the toolkit's own translations.
 +
 +.DESCRIPTION
 +    The layout is that of KiCad's own Windows package: everything a program loads is next
@@ -2596,10 +3230,17 @@ index 0000000000..3344c3ec0f
 +.PARAMETER Vcpkg
 +    The triplet folder of the build's vcpkg_installed, for example
 +    build\vcpkg_installed\x64-windows-release.
++
++.PARAMETER PythonPackages
++    Packages that pip adds to KiStudio's Python (downloaded).  The default is what KiCad's
++    Windows package has (pip, wheel, requests, Pillow, six, packaging) and kicad-python,
++    the client of KiCad's API that scripts and AI agents talk to a running KiStudio with.
++    Give an empty list to add none (a build without a network).
 +#>
 +param(
 +    [Parameter(Mandatory = $true)][string]$Install,
-+    [Parameter(Mandatory = $true)][string]$Vcpkg
++    [Parameter(Mandatory = $true)][string]$Vcpkg,
++    [string[]]$PythonPackages = @("pip", "wheel", "requests", "pillow", "six", "packaging", "kicad-python")
 +)
 +
 +$ErrorActionPreference = "Stop"
@@ -2622,13 +3263,37 @@ index 0000000000..3344c3ec0f
 +# Python: the interpreter, its extension modules and its library (with wxPython, which
 +# vcpkg installs into it).  KiCad's own module is already in bin\Lib\site-packages.
 +Copy-Item -Force "$Vcpkg\tools\python3\python.exe" "$Install\bin\"
-+if (Test-Path "$Vcpkg\tools\python3\pythonw.exe") { Copy-Item -Force "$Vcpkg\tools\python3\pythonw.exe" "$Install\bin\" }
++
++# pythonw, and the two programs "python -m venv" copies into every environment it makes:
++# without them no virtual environment can be made, and KiCad makes one for each plugin
++# of the new kind (IPC API) with this Python.
++foreach ($program in "pythonw.exe", "venvlauncher.exe", "venvwlauncher.exe") {
++    if (Test-Path "$Vcpkg\tools\python3\$program") { Copy-Item -Force "$Vcpkg\tools\python3\$program" "$Install\bin\" }
++}
 +Copy-Tree "$Vcpkg\tools\python3\DLLs" "$Install\bin\DLLs" @("/XF", "*.pdb")
 +Copy-Tree "$Vcpkg\tools\python3\Lib" "$Install\bin\Lib" @("/XD", "__pycache__", "test", "tests", "idlelib", "tkinter", "turtledemo", "/XF", "*.pdb", "*.pyc")
 +
-+if (Test-Path "$Vcpkg\tools\python3\Scripts") {
-+    Copy-Tree "$Vcpkg\tools\python3\Scripts" "$Install\bin\Scripts"
++if ($PythonPackages.Count -gt 0) {
++    & "$Install\bin\python.exe" -m pip install --upgrade --disable-pip-version-check --no-warn-script-location --quiet @PythonPackages
++    if ($LASTEXITCODE -ne 0) { throw "pip could not add the Python packages ($($PythonPackages -join ', '))." }
 +}
++
++# pip's commands.  The programs pip makes for them (pip.exe ...) have the place of the
++# Python they were made with written into them, which is this build's and not where
++# KiStudio is installed; these start the Python they are next to instead.
++if (Test-Path "$Install\bin\Scripts") { Remove-Item -Recurse -Force "$Install\bin\Scripts" }
++New-Item -ItemType Directory -Force -Path "$Install\bin\Scripts" | Out-Null
++
++foreach ($command in "pip", "pip3") {
++    Set-Content -Path "$Install\bin\Scripts\$command.bat" -Encoding ASCII -Value "@`"%~dp0..\python.exe`" -m pip %*"
++}
++
++# What Python wrote while pip ran.
++Get-ChildItem "$Install\bin\Lib" -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
++
++# The command prompt with KiCad's commands and this Python (KiCad's kicad-cmd.bat).
++# (Written again, so that its lines end as cmd.exe expects whatever the checkout did.)
++Get-Content (Join-Path $PSScriptRoot "kistudio-cmd.bat") | Set-Content -Encoding ASCII "$Install\bin\kistudio-cmd.bat"
 +
 +# The simulator's device models.
 +if (Test-Path "$Vcpkg\lib\ngspice") { Copy-Tree "$Vcpkg\lib\ngspice" "$Install\lib\ngspice" }
@@ -2636,14 +3301,22 @@ index 0000000000..3344c3ec0f
 +# fontconfig's configuration.
 +if (Test-Path "$Vcpkg\etc\fonts") { Copy-Tree "$Vcpkg\etc\fonts" "$Install\etc\fonts" }
 +
++# The toolkit's own translations (the standard buttons and dialogs), for the languages
++# KiCad is translated into; KiCad's translations are installed by its own install step.
++if ((Test-Path "$Vcpkg\share\locale") -and (Test-Path "$Install\share\kicad\internat")) {
++    & robocopy "$Vcpkg\share\locale" "$Install\share\locale" "wxstd*.mo" /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
++    if ($LASTEXITCODE -ge 8) { throw "Copying the toolkit's translations failed (robocopy $LASTEXITCODE)." }
++    $global:LASTEXITCODE = 0
++}
++
 +$files = Get-ChildItem $Install -Recurse -File
 +"{0} files, {1:N0} MB in {2}" -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB), $Install
 diff --git a/kistudio/packaging/windows/build-windows.ps1 b/kistudio/packaging/windows/build-windows.ps1
 new file mode 100644
-index 0000000000..be7b12b7ea
+index 0000000000..c7271a275c
 --- /dev/null
 +++ b/kistudio/packaging/windows/build-windows.ps1
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,273 @@
 +<#
 +.SYNOPSIS
 +    Builds KiStudio for Windows from source and makes its installer.
@@ -2657,7 +3330,10 @@ index 0000000000..be7b12b7ea
 +      - vcpkg (git), which downloads and builds KiCad's dependencies: wxWidgets, Python,
 +        OpenCASCADE, ngspice and about a hundred others,
 +      - KiCad's sources at the release tag, to which the KiStudio patch is applied,
-+      - KiCad's symbol, footprint and template libraries at the same tag (git).
++      - KiCad's symbol, footprint and template libraries at the same tag (git),
++      - the Python packages KiCad's Windows package has, and kicad-python (pip).
++
++    The installer downloads KiCad's 3D models itself (690 MB), when they are chosen.
 +
 +    The first run takes two to three hours on an eight-core PC, most of it for the
 +    dependencies, and about 40 GB of disk space.  Later runs reuse what is built.
@@ -2808,7 +3484,11 @@ index 0000000000..be7b12b7ea
 +    "-DCMAKE_INSTALL_PREFIX=$($Work -replace '\\', '/')/install",
 +    "-DSWIG_EXECUTABLE=$($swig -replace '\\', '/')",
 +    "-DKICAD_VERSION_EXTRA=kistudio-$kistudioVersion",
-+    "-DKICAD_BUILD_QA_TESTS=OFF", "-DKICAD_BUILD_I18N=OFF", "-DKICAD_INSTALL_DEMOS=OFF",
++    "-DKICAD_BUILD_QA_TESTS=OFF", "-DKICAD_INSTALL_DEMOS=ON",
++    # KiCad's translations, made with the gettext tools vcpkg builds.
++    "-DKICAD_BUILD_I18N=ON",
++    "-DGETTEXT_MSGFMT_EXECUTABLE=$($Work -replace '\\', '/')/build/vcpkg_installed/$triplet/tools/gettext/bin/msgfmt.exe",
++    "-DGETTEXT_MSGMERGE_EXECUTABLE=$($Work -replace '\\', '/')/build/vcpkg_installed/$triplet/tools/gettext/bin/msgmerge.exe",
 +    "-DKICAD_SCRIPTING_WXPYTHON=ON", "-DKICAD_WIN32_DPI_AWARE=ON", "-DKISTUDIO_UI=ON"
 +)
 +$env:VCPKG_ROOT = $vcpkg
@@ -2845,6 +3525,56 @@ index 0000000000..be7b12b7ea
 +    Invoke-InBuildEnvironment "cmake -G Ninja -S `"$checkout`" -B `"$Work\library-build\$($library.name)`" -DCMAKE_INSTALL_PREFIX=`"$Work\libraries`" -DPython3_EXECUTABLE=`"$($Work -replace '\\', '/')/install/bin/python.exe`" && cmake --build `"$Work\library-build\$($library.name)`" && cmake --install `"$Work\library-build\$($library.name)`"" "$Work\logs\$($library.name).log"
 +}
 +
++# --- what the installer lists ------------------------------------------------------------------
++# The first page of the installer lists what is installed, with the versions of this build.
++$python = "$Work\install\bin\python.exe"
++$pythonVersion = (& $python -c "import platform; print(platform.python_version())").Trim()
++# Only what is installed with KiStudio (not what the user installed for KiCad in Documents).
++$packages = & $python -m pip list --path "$Work\install\bin\Lib\site-packages" --format=freeze --disable-pip-version-check 2>$null | Sort-Object
++$wxVersion = (& $python -c "import wx; print(wx.version())" 2>$null)
++$contents = "$Work\install-contents.txt"
++$templates = (Get-ChildItem "$libraries\template" -Directory -ErrorAction SilentlyContinue).Count
++$symbolLibraries = (Get-ChildItem "$libraries\symbols" -ErrorAction SilentlyContinue).Count
++$footprintLibraries = (Get-ChildItem "$libraries\footprints" -Directory -ErrorAction SilentlyContinue).Count
++$demos = (Get-ChildItem "$Work\install\share\kicad\demos" -Directory -ErrorAction SilentlyContinue).Count
++$languages = (Get-ChildItem "$Work\install\share\kicad\internat" -Directory -ErrorAction SilentlyContinue).Count
++@(
++    "KiStudio $kistudioVersion is KiCad $kicadVersion with the KiStudio workspace. It is complete by itself:",
++    "KiCad does not have to be installed. This is what it puts on the PC.",
++    "",
++    "PROGRAMS (bin)",
++    "  KiStudio (kicad.exe): projects, schematic and PCB editors, 3D viewer and tools in one window",
++    "  eeschema, pcbnew, gerbview, pl_editor, pcb_calculator, bitmap2component: KiCad's programs",
++    "  kicad-cli: plots, Gerbers, drill files, BOM, netlists, ERC and DRC, STEP and 3D exports",
++    "  ngspice: the circuit simulator, with its code models",
++    "",
++    "PYTHON $pythonVersion (bin\python.exe, pythonw.exe), what KiCad's scripting and plugins run with",
++    "  pcbnew (KiCad's board API), wxPython $wxVersion, venv (virtual environments for IPC plugins)",
++    ($packages | ForEach-Object { "  $_" }),
++    "  'KiStudio Command Prompt' in the Start menu: kicad-cli, python and pip of this installation",
++    "",
++    "LIBRARIES (share\kicad), component 'KiCad's libraries'",
++    "  $symbolLibraries symbol libraries, $footprintLibraries footprint libraries, $templates project templates",
++    "",
++    "3D MODELS (share\kicad\3dmodels), component '3D models'",
++    "  7,256 STEP models of KiCad $kicadVersion, downloaded from gitlab.com/kicad during setup",
++    "  (690 MB download, 3.4 GB on disk). When KiCad $($kicadVersion.Substring(0, $kicadVersion.LastIndexOf('.'))) is installed on the PC, its models",
++    "  can be used instead, through a link, without downloading.",
++    "",
++    "DEMO PROJECTS (share\kicad\demos), component 'demo projects': $demos projects",
++    "TRANSLATIONS (share\kicad\internat), component 'translations': $languages languages",
++    "",
++    "YOUR FOLDERS (Documents\KiCad\$($kicadVersion.Substring(0, $kicadVersion.LastIndexOf('.'))))",
++    "  projects, symbols, footprints, 3dmodels, template, plugins, scripting, 3rdparty (kept on removal)",
++    "  Settings: %APPDATA%\kicad\$($kicadVersion.Substring(0, $kicadVersion.LastIndexOf('.'))), shared with an installed KiCad of the same series",
++    "",
++    "FOR SCRIPTS, AI AGENTS AND MCP SERVERS (chosen on the next pages)",
++    "  kicad, kicad-cli, pcbnew ... on the PATH (cmd folder)",
++    "  KICAD_PYTHON, KICAD_CLI_PATH, KICAD_APP_PATH: where KiCad MCP servers look for KiCad",
++    "  KiCad's API server turned on (Preferences > Plugins): agents work in the open KiStudio",
++    "  .kicad_pro, .kicad_sch and .kicad_pcb open in KiStudio"
++) | ForEach-Object { $_ } | Set-Content -Path $contents -Encoding UTF8
++
 +# --- installer -------------------------------------------------------------------------------
 +Step "Installer"
 +$isccPlaces = @("$env:LOCALAPPDATA\Programs\Inno Setup 6", "${env:ProgramFiles(x86)}\Inno Setup 6", "$env:ProgramFiles\Inno Setup 6")
@@ -2854,6 +3584,7 @@ index 0000000000..be7b12b7ea
 +
 +New-Item -ItemType Directory -Force -Path "$Work\dist" | Out-Null
 +& $iscc /Qp "/DKiStudioVersion=$kistudioVersion" "/DKiCadVersion=$kicadVersion" "/DSourceDir=$Work\install" `
++        "/DPythonVersion=$pythonVersion" "/DContentsFile=$contents" `
 +        "/DLibrariesDir=$Work\libraries" "/DLicenseDir=$Source" "/DOutputDir=$Work\dist" `
 +        "$Source\kistudio\packaging\windows\kistudio.iss"
 +if ($LASTEXITCODE -ne 0) { throw "The installer could not be made." }
@@ -2913,10 +3644,10 @@ index 0000000000..740ada1916
 +@KISTUDIO_INCLUDED_RC@
 diff --git a/kistudio/packaging/windows/kistudio.iss b/kistudio/packaging/windows/kistudio.iss
 new file mode 100644
-index 0000000000..e205d61588
+index 0000000000..33d79dfef8
 --- /dev/null
 +++ b/kistudio/packaging/windows/kistudio.iss
-@@ -0,0 +1,262 @@
+@@ -0,0 +1,514 @@
 +; KiStudio for Windows: the installer (Inno Setup 6).
 +;
 +; Compile with ISCC, giving it where things are:
@@ -2932,10 +3663,22 @@ index 0000000000..e205d61588
 +  #expr FileClose(VersionFile)
 +  #undef VersionFile
 +#endif
++#ifndef PythonVersion
++  #define PythonVersion "3"
++#endif
 +#ifndef KiCadVersion
 +  #define KiCadVersion "10.0.8"
 +#endif
 +#define KiCadSeries Copy(KiCadVersion, 1, RPos(".", KiCadVersion) - 1)
++
++; KiCad's 3D models, at the release's tag.  Downloaded during setup (about 690 MB) rather
++; than packed: they are 3.4 GB unpacked.  build-windows.ps1 gives the size the archive
++; unpacks to (ModelsSize), so that the disk space is checked first.
++#define ModelsUrl "https://gitlab.com/kicad/libraries/kicad-packages3D/-/archive/" + KiCadVersion + "/kicad-packages3D-" + KiCadVersion + ".zip"
++#define ModelsFolder "kicad-packages3D-" + KiCadVersion
++#ifndef ModelsSize
++  #define ModelsSize "3387732675"
++#endif
 +
 +[Setup]
 +AppId={{6C1F8B0E-52A4-4F5B-9D0A-7C2E94B3A651}
@@ -2968,27 +3711,57 @@ index 0000000000..e205d61588
 +ChangesEnvironment=yes
 +ChangesAssociations=yes
 +CloseApplications=yes
++; What is installed, listed before anything is chosen (made by build-windows.ps1).
++#ifdef ContentsFile
++InfoBeforeFile={#ContentsFile}
++#endif
++; The 3D models are downloaded as a .zip archive.
++ArchiveExtraction=full
 +
 +[Languages]
 +Name: "english"; MessagesFile: "compiler:Default.isl"
 +
 +[Types]
-+Name: "full"; Description: "KiStudio with KiCad's libraries"
-+Name: "compact"; Description: "KiStudio only (no libraries)"
++Name: "full"; Description: "Everything KiCad's own installer puts on a PC (3D models downloaded)"
++Name: "compact"; Description: "KiStudio only (no libraries, 3D models, demos or translations)"
 +Name: "custom"; Description: "Custom"; Flags: iscustom
 +
 +[Components]
-+Name: "program"; Description: "KiStudio (KiCad {#KiCadVersion} with the KiStudio workspace)"; Types: full compact custom; Flags: fixed
++Name: "program"; Description: "KiStudio: KiCad {#KiCadVersion} with the workspace, kicad-cli, Python 3 with pcbnew, wxPython, pip and kicad-python"; Types: full compact custom; Flags: fixed
 +Name: "libraries"; Description: "KiCad's symbol, footprint and template libraries"; Types: full
++Name: "models"; Description: "KiCad's 3D models of the footprints (downloaded during setup: 690 MB)"; Types: full
++Name: "demos"; Description: "KiCad's demo projects"; Types: full
++Name: "translations"; Description: "Translations of KiCad (Preferences > Set Language)"; Types: full
 +
 +[Tasks]
 +Name: "commands"; Description: "Put KiCad's commands on the PATH (kicad, kicad-cli, pcbnew ...)"; GroupDescription: "So that scripts and AI agents that work with KiCad find and start KiStudio:"
 +Name: "associate"; Description: "Open KiCad projects, schematics and boards with KiStudio"; GroupDescription: "So that scripts and AI agents that work with KiCad find and start KiStudio:"
-+Name: "models"; Description: "Use the 3D models of the KiCad {#KiCadSeries} that is installed on this PC"; GroupDescription: "3D models (not part of this package):"; Check: StockModelsFound
++Name: "agents"; Description: "Let AI agents and MCP servers find KiStudio (sets KICAD_PYTHON, KICAD_CLI_PATH, KICAD_APP_PATH)"; GroupDescription: "So that scripts and AI agents that work with KiCad find and start KiStudio:"
++Name: "api"; Description: "Turn on KiCad's API server, through which agents, MCP servers and plugins work in the open KiStudio"; GroupDescription: "So that scripts and AI agents that work with KiCad find and start KiStudio:"
++Name: "models"; Description: "Use the 3D models of the KiCad {#KiCadSeries} installed on this PC instead of downloading them (a link, nothing is copied)"; GroupDescription: "3D models:"; Check: StockModelsFound
++Name: "toolicons"; Description: "Start menu entries for the KiStudio Command Prompt and KiCad's other programs"; GroupDescription: "Shortcuts:"
 +Name: "desktopicon"; Description: "Put a KiStudio shortcut on the Desktop"; GroupDescription: "Shortcuts:"; Flags: unchecked
 +
++[Dirs]
++; The user's KiCad folders, as KiCad makes them when it starts (KiCad's paths.cpp).  Kept when
++; KiStudio is removed: they hold the user's own work.
++Name: "{userdocs}\KiCad\{#KiCadSeries}\projects"; Flags: uninsneveruninstall
++Name: "{userdocs}\KiCad\{#KiCadSeries}\symbols"; Flags: uninsneveruninstall
++Name: "{userdocs}\KiCad\{#KiCadSeries}\footprints"; Flags: uninsneveruninstall
++Name: "{userdocs}\KiCad\{#KiCadSeries}\3dmodels"; Flags: uninsneveruninstall
++Name: "{userdocs}\KiCad\{#KiCadSeries}\template"; Flags: uninsneveruninstall
++Name: "{userdocs}\KiCad\{#KiCadSeries}\plugins"; Flags: uninsneveruninstall
++Name: "{userdocs}\KiCad\{#KiCadSeries}\scripting"; Flags: uninsneveruninstall
++Name: "{userdocs}\KiCad\{#KiCadSeries}\3rdparty"; Flags: uninsneveruninstall
++
 +[Files]
-+Source: "{#SourceDir}\*"; DestDir: "{app}"; Components: program; Flags: recursesubdirs createallsubdirs ignoreversion
++Source: "{#SourceDir}\*"; DestDir: "{app}"; Components: program; Excludes: "\share\kicad\demos,\share\kicad\internat,\share\locale"; Flags: recursesubdirs createallsubdirs ignoreversion
++Source: "{#SourceDir}\share\kicad\demos\*"; DestDir: "{app}\share\kicad\demos"; Components: demos; Flags: recursesubdirs createallsubdirs ignoreversion
++Source: "{#SourceDir}\share\kicad\internat\*"; DestDir: "{app}\share\kicad\internat"; Components: translations; Flags: recursesubdirs createallsubdirs ignoreversion
++Source: "{#SourceDir}\share\locale\*"; DestDir: "{app}\share\locale"; Components: translations; Flags: recursesubdirs createallsubdirs ignoreversion
++; Downloaded and unpacked by setup; moved to share\kicad\3dmodels afterwards (MoveModels).
++Source: "{#ModelsUrl}"; DestName: "kicad-packages3D.zip"; DestDir: "{app}\share\kicad\3dmodels.download"; Components: models; ExternalSize: {#ModelsSize}; Check: ModelsDownloadWanted; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
++Source: "api-on-first-start.txt"; DestDir: "{app}\share\kicad\resources\kistudio"; Tasks: api; Flags: ignoreversion
 +Source: "{#LibrariesDir}\*"; DestDir: "{app}"; Components: libraries; Flags: recursesubdirs createallsubdirs ignoreversion
 +Source: "{#LicenseDir}\LICENSE*"; DestDir: "{app}\share\doc\kistudio"; Components: program; Flags: ignoreversion
 +Source: "{#LicenseDir}\AUTHORS.txt"; DestDir: "{app}\share\doc\kistudio"; Components: program; Flags: ignoreversion
@@ -2996,6 +3769,14 @@ index 0000000000..e205d61588
 +[Icons]
 +Name: "{autoprograms}\KiStudio"; Filename: "{app}\bin\kicad.exe"; AppUserModelID: "KiStudio.Workspace"; IconFilename: "{app}\share\kistudio\kistudio.ico"; Comment: "Schematic and PCB design in one workspace (KiCad {#KiCadSeries} engine)"
 +Name: "{autodesktop}\KiStudio"; Filename: "{app}\bin\kicad.exe"; AppUserModelID: "KiStudio.Workspace"; IconFilename: "{app}\share\kistudio\kistudio.ico"; Tasks: desktopicon
++; What KiCad's installer puts in its Start menu folder.
++Name: "{autoprograms}\KiStudio Tools\KiStudio Command Prompt"; Filename: "{cmd}"; Parameters: "/k ""{app}\bin\kistudio-cmd.bat"""; WorkingDir: "{userdocs}"; Comment: "kicad-cli, KiStudio's Python and pip"; Tasks: toolicons
++Name: "{autoprograms}\KiStudio Tools\Schematic Editor (standalone)"; Filename: "{app}\bin\eeschema.exe"; Tasks: toolicons
++Name: "{autoprograms}\KiStudio Tools\PCB Editor (standalone)"; Filename: "{app}\bin\pcbnew.exe"; Tasks: toolicons
++Name: "{autoprograms}\KiStudio Tools\Gerber Viewer"; Filename: "{app}\bin\gerbview.exe"; Tasks: toolicons
++Name: "{autoprograms}\KiStudio Tools\Calculator Tools"; Filename: "{app}\bin\pcb_calculator.exe"; Tasks: toolicons
++Name: "{autoprograms}\KiStudio Tools\Image Converter"; Filename: "{app}\bin\bitmap2component.exe"; Tasks: toolicons
++Name: "{autoprograms}\KiStudio Tools\Drawing Sheet Editor"; Filename: "{app}\bin\pl_editor.exe"; Tasks: toolicons
 +
 +[Registry]
 +; Where KiStudio is, for programs that ask.
@@ -3046,6 +3827,10 @@ index 0000000000..e205d61588
 +Filename: "{cmd}"; Parameters: "/c rmdir ""{app}\share\kicad\3dmodels"""; Flags: runhidden; RunOnceId: "RemoveModelsLink"
 +
 +[UninstallDelete]
++; The downloaded 3D models (moved after setup unpacked them, so not in setup's log).  A link
++; to an installed KiCad's models has been removed by [UninstallRun] before this.
++Type: filesandordirs; Name: "{app}\share\kicad\3dmodels"
++Type: filesandordirs; Name: "{app}\share\kicad\3dmodels.download"
 +; What Python writes beside its modules when they are first used.
 +Type: filesandordirs; Name: "{app}\bin\Lib"
 +Type: filesandordirs; Name: "{app}\bin\scripting"
@@ -3168,16 +3953,214 @@ index 0000000000..e205d61588
 +    RegWriteExpandStringValue(RootKey, SubKey, 'Path', Changed);
 +end;
 +
++{ --- 3D models ------------------------------------------------------------------------------ }
++
++function ModelsDir(): string;
++begin
++  Result := ExpandConstant('{app}\share\kicad\3dmodels');
++end;
++
++function DownloadDir(): string;
++begin
++  Result := ExpandConstant('{app}\share\kicad\3dmodels.download');
++end;
++
++function GetFileAttributes(lpFileName: string): DWord;
++  external 'GetFileAttributesW@kernel32.dll stdcall';
++
++{ A link (junction) to an installed KiCad's models, as the "models" task makes. }
++function IsLink(const Path: string): Boolean;
++var
++  Attributes: DWord;
++begin
++  Attributes := GetFileAttributes(Path);
++  Result := (Attributes <> $FFFFFFFF) and ((Attributes and $400) <> 0);
++end;
++
++{ Downloaded: not when the models are there already (an earlier installation downloaded
++  them), nor when the user chose the installed KiCad's models instead. }
++function ModelsDownloadWanted(): Boolean;
++begin
++  Result := not WizardIsTaskSelected('models')
++            and not (DirExists(ModelsDir()) and not IsLink(ModelsDir())
++                     and FileExists(ModelsDir() + '\Resistor_SMD.3dshapes\R_0603_1608Metric.step'));
++end;
++
++{ Setup unpacked the archive into 3dmodels.download\kicad-packages3D-<version>: the models go
++  where KiCad looks for them (its 3D model folder variable is share\kicad\3dmodels). }
++procedure MoveModels();
++var
++  Unpacked: string;
++begin
++  Unpacked := DownloadDir() + '\{#ModelsFolder}';
++
++  if not DirExists(Unpacked) then
++    exit;
++
++  { The repository's own files are not models. }
++  DelTree(Unpacked + '\.github', True, True, True);
++  DelTree(Unpacked + '\CMakeModules', True, True, True);
++  DeleteFile(Unpacked + '\CMakeLists.txt');
++  DeleteFile(Unpacked + '\.gitignore');
++  DeleteFile(Unpacked + '\.gitattributes');
++
++  { A link is only removed, never what it leads to (DelTree does not go into a link). }
++  if DirExists(ModelsDir()) then
++    DelTree(ModelsDir(), True, True, True);
++
++  if RenameFile(Unpacked, ModelsDir()) then
++    DelTree(DownloadDir(), True, True, True)
++  else
++    Log('The 3D models could not be moved to ' + ModelsDir());
++end;
++
++{ --- environment for AI agents and MCP servers --------------------------------------------------- }
++
++procedure SetVariable(const Name, Value: string; Wanted: Boolean);
++var
++  RootKey: Integer;
++  SubKey, Present: string;
++begin
++  EnvironmentKey(RootKey, SubKey);
++
++  if Wanted then
++    RegWriteStringValue(RootKey, SubKey, Name, Value)
++  { Only a value that names this KiStudio is taken away. }
++  else if RegQueryStringValue(RootKey, SubKey, Name, Present) and (CompareText(Present, Value) = 0) then
++    RegDeleteValue(RootKey, SubKey, Name);
++end;
++
++procedure SetAgentVariables(Wanted: Boolean);
++begin
++  SetVariable('KICAD_PYTHON', ExpandConstant('{app}\bin\python.exe'), Wanted);
++  SetVariable('KICAD_CLI_PATH', ExpandConstant('{app}\bin\kicad-cli.exe'), Wanted);
++  SetVariable('KICAD_APP_PATH', ExpandConstant('{app}'), Wanted);
++end;
++
++{ --- choices that depend on this PC --------------------------------------------------------------- }
++
++var
++  ComponentsChosen, TasksChosen: Boolean;
++
++{ An earlier KiStudio installation, whose choices setup starts from. }
++function PreviousInstallation(): Boolean;
++var
++  Key: string;
++begin
++  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C1F8B0E-52A4-4F5B-9D0A-7C2E94B3A651}_is1';
++  Result := RegValueExists(HKLM64, Key, 'Inno Setup: Setup Type')
++            or RegValueExists(HKCU, Key, 'Inno Setup: Setup Type');
++end;
++
++{ The choices this PC suggests are made once, for a first installation, and not over the
++  command line's (/COMPONENTS, /TASKS, /MERGETASKS). Setup goes through the pages also when
++  it is silent, so this is done when the pages are shown. }
++function SuggestChoices(): Boolean;
++var
++  Tail: string;
++begin
++  Tail := Uppercase(GetCmdTail());
++  Result := (StockKiCadDir() <> '') and not PreviousInstallation()
++            and (Pos('/COMPONENTS', Tail) = 0) and (Pos('TASKS', Tail) = 0);
++end;
++
++procedure CurPageChanged(CurPageID: Integer);
++begin
++  if not SuggestChoices() then
++    exit;
++
++  { With KiCad's own installation on the PC, its 3D models are linked rather than downloaded,
++    and the agents keep finding that KiCad unless the user chooses otherwise. }
++  if (CurPageID = wpSelectComponents) and not ComponentsChosen then
++  begin
++    ComponentsChosen := True;
++
++    if StockModelsFound() then
++      WizardSelectComponents('!models');
++  end;
++
++  if (CurPageID = wpSelectTasks) and not TasksChosen then
++  begin
++    TasksChosen := True;
++
++    if StockKiCadDir() <> '' then
++      WizardSelectTasks('!agents');
++
++    if not WizardIsComponentSelected('models') and StockModelsFound() then
++      WizardSelectTasks('models');
++  end;
++end;
++
++{ The Ready page lists, besides the choices, everything setup does to the PC. }
++function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
++                         MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: string): string;
++var
++  Text: string;
++begin
++  Text := MemoDirInfo + NewLine + NewLine;
++
++  if MemoTypeInfo <> '' then
++    Text := Text + MemoTypeInfo + NewLine + NewLine;
++
++  if MemoComponentsInfo <> '' then
++    Text := Text + MemoComponentsInfo + NewLine + NewLine;
++
++  if MemoGroupInfo <> '' then
++    Text := Text + MemoGroupInfo + NewLine + NewLine;
++
++  if MemoTasksInfo <> '' then
++    Text := Text + MemoTasksInfo + NewLine + NewLine;
++
++  Text := Text + 'Programs (in ' + ExpandConstant('{app}\bin') + '):' + NewLine
++          + Space + 'KiStudio (kicad.exe), eeschema, pcbnew, gerbview, pl_editor, pcb_calculator, bitmap2component' + NewLine
++          + Space + 'kicad-cli (command line: plots, Gerbers, BOM, ERC/DRC, STEP)' + NewLine
++          + Space + 'Python {#PythonVersion} with pcbnew, wxPython, pip and the packages listed before' + NewLine
++          + Space + 'ngspice (simulator) and its code models' + NewLine + NewLine;
++
++  Text := Text + 'Folders:' + NewLine;
++
++  if WizardIsComponentSelected('libraries') then
++    Text := Text + Space + ExpandConstant('{app}\share\kicad\symbols, footprints, template') + NewLine;
++
++  if WizardIsComponentSelected('models') then
++    Text := Text + Space + ExpandConstant('{app}\share\kicad\3dmodels') + ' (downloaded from gitlab.com/kicad: 690 MB, 3.4 GB unpacked)' + NewLine
++  else if WizardIsTaskSelected('models') then
++    Text := Text + Space + ExpandConstant('{app}\share\kicad\3dmodels') + ' -> ' + StockModelsDir('') + NewLine;
++
++  if WizardIsComponentSelected('demos') then
++    Text := Text + Space + ExpandConstant('{app}\share\kicad\demos') + NewLine;
++
++  Text := Text + Space + ExpandConstant('{userdocs}\KiCad\{#KiCadSeries}') + ' (projects, symbols, footprints, 3dmodels, template, plugins, scripting, 3rdparty)' + NewLine;
++
++  if WizardIsTaskSelected('agents') then
++    Text := Text + NewLine + 'Environment:' + NewLine
++            + Space + 'KICAD_PYTHON=' + ExpandConstant('{app}\bin\python.exe') + NewLine
++            + Space + 'KICAD_CLI_PATH=' + ExpandConstant('{app}\bin\kicad-cli.exe') + NewLine
++            + Space + 'KICAD_APP_PATH=' + ExpandConstant('{app}') + NewLine;
++
++  if WizardIsTaskSelected('commands') then
++    Text := Text + Space + 'PATH + ' + CommandsDir() + NewLine;
++
++  Result := Text;
++end;
++
 +procedure CurStepChanged(CurStep: TSetupStep);
 +begin
 +  if CurStep = ssPostInstall then
++  begin
 +    SetOnPath(CommandsDir(), WizardIsTaskSelected('commands'));
++    SetAgentVariables(WizardIsTaskSelected('agents'));
++    MoveModels();
++  end;
 +end;
 +
 +procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 +begin
 +  if CurUninstallStep = usUninstall then
++  begin
 +    SetOnPath(CommandsDir(), False);
++    SetAgentVariables(False);
++  end;
 +end;
 diff --git a/kistudio/packaging/windows/shim.c b/kistudio/packaging/windows/shim.c
 new file mode 100644
@@ -8325,10 +9308,10 @@ index 0000000000..b4ac4ca594
 +#endif // KISTUDIO_CANVAS_H
 diff --git a/kistudio/shell/kistudio_dialog_dock.cpp b/kistudio/shell/kistudio_dialog_dock.cpp
 new file mode 100644
-index 0000000000..de0240a8a7
+index 0000000000..f29874528c
 --- /dev/null
 +++ b/kistudio/shell/kistudio_dialog_dock.cpp
-@@ -0,0 +1,890 @@
+@@ -0,0 +1,1006 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -8360,7 +9343,10 @@ index 0000000000..de0240a8a7
 +
 +#include <wx/aui/framemanager.h>
 +#include <wx/dialog.h>
++#include <wx/datetime.h>
 +#include <wx/evtloop.h>
++#include <wx/ffile.h>
++#include <wx/filename.h>
 +#include <wx/longlong.h>
 +#include <wx/panel.h>
 +#include <wx/sizer.h>
@@ -8376,6 +9362,11 @@ index 0000000000..de0240a8a7
 +// How often a docked dialog is looked at: whether it has been closed, and whether it
 +// still fills the dock (KiCad restores a dialog's last position and size after showing it).
 +const int CHECK_MS = 50;
++
++// The guard (DIALOG_DOCK::onGuard): how often it looks, and for how many looks in a row a
++// dialog has to be unreachable before it acts.
++const int GUARD_MS = 300;
++const int GUARD_PATIENCE_TICKS = 4;
 +
 +// How long after the toolkit has shown a dialog the dialog may take to say so itself.
 +const int SHOW_GRACE_MS = 500;
@@ -8505,6 +9496,8 @@ index 0000000000..de0240a8a7
 +            m_closeAfter( false ),
 +            m_replayButton( 0 ),
 +            m_refused( 0 ),
++            m_unreachableTicks( 0 ),
++            m_rewatched( false ),
 +            m_columnWidth( -1 )
 +    {
 +        Hide();
@@ -8518,6 +9511,11 @@ index 0000000000..de0240a8a7
 +        m_afterTimer.SetOwner( this );
 +        Bind( wxEVT_TIMER, &DIALOG_DOCK::onAfterTimer, this, m_afterTimer.GetId() );
 +
++        // Looks after the dialog whatever the dock believes about it (onGuard).
++        m_guardTimer.SetOwner( this );
++        Bind( wxEVT_TIMER, &DIALOG_DOCK::onGuard, this, m_guardTimer.GetId() );
++        m_guardTimer.Start( GUARD_MS );
++
 +        s_docks.push_back( this );
 +    }
 +
@@ -8525,6 +9523,7 @@ index 0000000000..de0240a8a7
 +    {
 +        m_timer.Stop();
 +        m_afterTimer.Stop();
++        m_guardTimer.Stop();
 +
 +        if( m_presented )
 +            EMBED::StopWatchingAround();
@@ -8731,6 +9730,18 @@ index 0000000000..de0240a8a7
 +        m_refused = 0;
 +        m_afterTimer.Stop();
 +
++        m_unreachableTicks = 0;
++        m_rewatched = false;
++        watch();
++
++        m_presentedAt = wxGetLocalTimeMillis();
++        m_timer.Start( CHECK_MS );
++    }
++
++private:
++    /// Watch the editor around the dialog while it is shown in the dock.
++    void watch()
++    {
 +        EMBED::AROUND around;
 +
 +        around.pressedOutside = [this]( const wxPoint& aPosition, int aButton )
@@ -8754,12 +9765,8 @@ index 0000000000..de0240a8a7
 +                               };
 +
 +        EMBED::WatchAround( m_frame, m_dialog, around );
-+
-+        m_presentedAt = wxGetLocalTimeMillis();
-+        m_timer.Start( CHECK_MS );
 +    }
 +
-+private:
 +    /// The rectangle of the drawing, the centre of the editor's layout, and the width of
 +    /// the column the dock is in (0 while the column does not exist).  False when the
 +    /// dock has no place in the layout.
@@ -8964,6 +9971,95 @@ index 0000000000..de0240a8a7
 +        }
 +    }
 +
++    /**
++     * The guard.  The editor waits for a docked dialog and is disabled meanwhile; Windows
++     * gives no input to a window inside a disabled one, so the dock keeps the windows the
++     * dialog is in reachable (EMBED::WatchAround).  Should that ever stop while the dialog
++     * is waiting, nothing in the editor could be clicked, the dialog included, and it
++     * would wait for ever.  This looks a few times a second at the windows themselves,
++     * whatever the dock believes: a dialog that cannot be reached for about a second has
++     * its watch set up again, and becomes a window of its own (which Windows then looks
++     * after like any dialog) when that does not help.  Each time is noted in
++     * kistudio-dialog-guard.log in the temporary folder.
++     */
++    void onGuard( wxTimerEvent& aEvent )
++    {
++        wxTopLevelWindow* stuck = EMBED::UnreachableDialogIn( this );
++
++        if( !stuck )
++        {
++            m_unreachableTicks = 0;
++            return;
++        }
++
++        if( ++m_unreachableTicks < GUARD_PATIENCE_TICKS )
++            return;
++
++        m_unreachableTicks = 0;
++
++        const bool ours = m_dialog && stuck == m_dialog.get();
++        const bool watched = EMBED::IsWatching( stuck );
++
++        if( ours && m_presented && !watched && !m_rewatched )
++        {
++            noteRescue( stuck, wxS( "watch set up again" ), ours, watched );
++            m_rewatched = true;
++            watch();
++            return;
++        }
++
++        noteRescue( stuck, wxS( "made a window of its own" ), ours, watched );
++
++        if( ours )
++        {
++            popOut();
++            return;
++        }
++
++        // A dialog the dock no longer knows about: it is shown in the middle of the
++        // editor, and the panel goes away.
++        const wxRect frame = m_frame->GetScreenRect();
++        wxRect       place( stuck->GetSize() );
++
++        place.x = frame.x + std::max( 0, ( frame.width - place.width ) / 2 );
++        place.y = frame.y + std::max( 0, ( frame.height - place.height ) / 2 );
++
++        EMBED::Detach( stuck, place );
++        stuck->Raise();
++
++        if( !m_presented )
++        {
++            if( wxAuiManager* manager = wxAuiManager::GetManager( m_frame ) )
++            {
++                wxAuiPaneInfo& pane = manager->GetPane( this );
++
++                if( pane.IsOk() && pane.IsShown() )
++                {
++                    pane.Hide();
++                    manager->Update();
++                }
++            }
++        }
++    }
++
++    /// A line about what the guard did and in what state it found the dock.
++    void noteRescue( wxTopLevelWindow* aDialog, const wxString& aWhat, bool aOurs, bool aWatched )
++    {
++        wxFileName log( wxFileName::GetTempDir(), wxS( "kistudio-dialog-guard.log" ) );
++        wxFFile    file( log.GetFullPath(), wxS( "a" ) );
++
++        if( !file.IsOpened() )
++            return;
++
++        file.Write( wxString::Format( wxS( "%s  %s: %s (known %d, shown in dock %d, watched %d, "
++                                           "finishing %d, used %d, undecided %d, refused %d)\n" ),
++                                      wxDateTime::Now().FormatISOCombined( ' ' ),
++                                      aDialog->GetTitle(), aWhat, aOurs ? 1 : 0,
++                                      m_presented ? 1 : 0, aWatched ? 1 : 0,
++                                      m_finishing ? 1 : 0, m_used ? 1 : 0,
++                                      m_undecided ? 1 : 0, m_refused ) );
++    }
++
 +    /// The rectangle of the column of panels the dock is in, on the screen.
 +    wxRect columnOnScreen()
 +    {
@@ -9159,6 +10255,8 @@ index 0000000000..de0240a8a7
 +    bool                m_closeAfter;  ///< then the window is to close
 +    int                 m_replayButton; ///< then this click is to be made again, or 0
 +    int                 m_refused;     ///< clicks elsewhere that could not finish m_dialog
++    int                 m_unreachableTicks; ///< guard checks that found a dialog unreachable
++    bool                m_rewatched;   ///< the watch of m_dialog has been set up again once
 +    wxPoint             m_replayAt;
 +    wxLongLong          m_finishAsked;
 +    int                 m_columnWidth; ///< width of the column before the dialog came
@@ -9166,6 +10264,7 @@ index 0000000000..de0240a8a7
 +    wxPoint             m_origin;
 +    wxTimer             m_timer;
 +    wxTimer             m_afterTimer;  ///< what follows the dialog
++    wxTimer             m_guardTimer;  ///< that a dialog in the dock can always be answered
 +};
 +
 +
@@ -9283,10 +10382,10 @@ index 0000000000..624df02314
 +#endif // KISTUDIO_DIALOG_DOCK_H
 diff --git a/kistudio/shell/kistudio_embed.h b/kistudio/shell/kistudio_embed.h
 new file mode 100644
-index 0000000000..5eee793d4a
+index 0000000000..edf631754a
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed.h
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,238 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -9482,6 +10581,15 @@ index 0000000000..5eee793d4a
 +
 +    void StopWatchingAround();
 +
++    /// True while aDialog is the dialog being watched (WatchAround).
++    bool IsWatching( wxTopLevelWindow* aDialog );
++
++    /// A dialog placed in aContainer that is shown and waits for an answer the user cannot
++    /// give: a window it is in does not take input (the program disabled it while it waits
++    /// for the dialog, and nothing keeps it reachable), and no other window of the program
++    /// is in front of it.  Null when there is none, and where this cannot happen.
++    wxTopLevelWindow* UnreachableDialogIn( wxWindow* aContainer );
++
 +    /// Start taking note of the close buttons of the program's windows, for
 +    /// CloseButtonPressed.
 +    void NoteCloseButtons();
@@ -9518,10 +10626,10 @@ index 0000000000..5eee793d4a
 +#endif // KISTUDIO_EMBED_H
 diff --git a/kistudio/shell/kistudio_embed_gtk.cpp b/kistudio/shell/kistudio_embed_gtk.cpp
 new file mode 100644
-index 0000000000..6fd9a5e834
+index 0000000000..a5a5ff9293
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed_gtk.cpp
-@@ -0,0 +1,1651 @@
+@@ -0,0 +1,1664 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -10959,6 +12067,19 @@ index 0000000000..6fd9a5e834
 +    s_around = AROUND();
 +}
 +
++bool EMBED::IsWatching( wxTopLevelWindow* aDialog )
++{
++    GtkWidget* widget = aDialog ? aDialog->GetHandle() : nullptr;
++    return widget && widget == s_watchedDialog;
++}
++
++
++wxTopLevelWindow* EMBED::UnreachableDialogIn( wxWindow* aContainer )
++{
++    // GTK gives input to a dialog placed in a window by itself.
++    return nullptr;
++}
++
 +
 +void EMBED::NoteCloseButtons()
 +{
@@ -11175,10 +12296,10 @@ index 0000000000..6fd9a5e834
 +}
 diff --git a/kistudio/shell/kistudio_embed_none.cpp b/kistudio/shell/kistudio_embed_none.cpp
 new file mode 100644
-index 0000000000..d067ce6545
+index 0000000000..b4e6a1d5b5
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed_none.cpp
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,215 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -11344,6 +12465,18 @@ index 0000000000..d067ce6545
 +{
 +}
 +
++bool EMBED::IsWatching( wxTopLevelWindow* aDialog )
++{
++    return false;
++}
++
++
++wxTopLevelWindow* EMBED::UnreachableDialogIn( wxWindow* aContainer )
++{
++    // GTK gives input to a dialog placed in a window by itself.
++    return nullptr;
++}
++
 +
 +void EMBED::NoteCloseButtons()
 +{
@@ -11384,10 +12517,10 @@ index 0000000000..d067ce6545
 +}
 diff --git a/kistudio/shell/kistudio_embed_win.cpp b/kistudio/shell/kistudio_embed_win.cpp
 new file mode 100644
-index 0000000000..1e685fdd9b
+index 0000000000..47836879be
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed_win.cpp
-@@ -0,0 +1,1284 @@
+@@ -0,0 +1,1345 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -12525,6 +13658,67 @@ index 0000000000..1e685fdd9b
 +    }
 +
 +    s_around = AROUND_WATCH();
++}
++
++
++bool EMBED::IsWatching( wxTopLevelWindow* aDialog )
++{
++    HWND dialog = hwndOf( aDialog );
++
++    return dialog && dialog == s_around.dialog && s_around.hook && !s_around.ancestors.empty();
++}
++
++
++wxTopLevelWindow* EMBED::UnreachableDialogIn( wxWindow* aContainer )
++{
++    HWND container = hwndOf( aContainer );
++
++    if( !container || !::IsWindowVisible( container ) )
++        return nullptr;
++
++    HWND root = ::GetAncestor( container, GA_ROOT );
++
++    if( !root || !::IsWindowEnabled( root ) )
++        return nullptr;
++
++    // Another window of the program is the one in use (a detached editor, a message): the
++    // windows behind it may well be disabled, and are reached again through it.
++    HWND active = ::GetActiveWindow();
++
++    if( active && active != root && !::IsChild( root, active ) )
++        return nullptr;
++
++    HWND front = ::GetWindow( root, GW_ENABLEDPOPUP );
++
++    if( front && front != root && ::IsWindowVisible( front ) )
++        return nullptr;
++
++    if( inMenuMode() || ::GetCapture() )
++        return nullptr;
++
++    for( HWND child = ::GetWindow( container, GW_CHILD ); child; child = ::GetWindow( child, GW_HWNDNEXT ) )
++    {
++        // A dialog placed here, shown, and itself ready for input (one that has opened a
++        // window of its own in front of it is disabled, and waits for that window).
++        if( !::IsWindowVisible( child ) || !::IsWindowEnabled( child )
++            || !::GetProp( child, PROPERTY_HOSTED ) )
++        {
++            continue;
++        }
++
++        wxTopLevelWindow* dialog = dynamic_cast<wxTopLevelWindow*>( wxFindWinFromHandle( child ) );
++
++        if( !dialog )
++            continue;
++
++        for( HWND window = container; window && window != root; window = ::GetAncestor( window, GA_PARENT ) )
++        {
++            if( !::IsWindowEnabled( window ) )
++                return dialog;
++        }
++    }
++
++    return nullptr;
 +}
 +
 +
@@ -15632,10 +16826,10 @@ index 0000000000..e87d01cc29
 +#endif // KISTUDIO_SEARCH_H
 diff --git a/kistudio/shell/kistudio_shell_pcb.cpp b/kistudio/shell/kistudio_shell_pcb.cpp
 new file mode 100644
-index 0000000000..f4a9f55083
+index 0000000000..066e5297db
 --- /dev/null
 +++ b/kistudio/shell/kistudio_shell_pcb.cpp
-@@ -0,0 +1,673 @@
+@@ -0,0 +1,726 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -15682,6 +16876,8 @@ index 0000000000..f4a9f55083
 +#include <project/project_file.h>
 +#include <view/view.h>
 +#include <widgets/appearance_controls.h>
++
++#include "shell/kistudio_selection3d.h"
 +
 +#include <map>
 +#include <set>
@@ -16123,6 +17319,54 @@ index 0000000000..f4a9f55083
 +    wxTimer            m_timer;
 +    std::set<wxString> m_waiting; ///< nets with a colour that the board did not have
 +};
++
++
++const int SELECTION_3D_POLL_MS = 150;
++
++/**
++ * Has the 3D view drawn again when the selection or the highlighted nets of the PCB editor
++ * change, so that it shows them (kistudio_selection3d.cpp).  The 3D view otherwise draws
++ * only when it is moved or the board is reloaded.
++ */
++class SELECTION_3D_WATCH : public wxWindow
++{
++public:
++    explicit SELECTION_3D_WATCH( PCB_EDIT_FRAME* aFrame ) :
++            wxWindow( aFrame, wxID_ANY, wxDefaultPosition, wxSize( 0, 0 ) ),
++            m_frame( aFrame ),
++            m_signature( 0 )
++    {
++        Hide();
++
++        m_timer.SetOwner( this );
++        Bind( wxEVT_TIMER, &SELECTION_3D_WATCH::onTimer, this, m_timer.GetId() );
++        m_timer.Start( SELECTION_3D_POLL_MS );
++    }
++
++    ~SELECTION_3D_WATCH() override { m_timer.Stop(); }
++
++private:
++    void onTimer( wxTimerEvent& aEvent )
++    {
++        EDA_3D_VIEWER_FRAME* viewer = m_frame->Get3DViewerFrame();
++        EDA_3D_CANVAS*       canvas = viewer ? viewer->GetCanvas() : nullptr;
++
++        if( !canvas || !canvas->IsShownOnScreen() )
++            return;
++
++        const size_t signature = KISTUDIO::Selection3DSignature( m_frame->GetBoard() );
++
++        if( signature == m_signature )
++            return;
++
++        m_signature = signature;
++        canvas->Request_refresh();
++    }
++
++    PCB_EDIT_FRAME* m_frame;
++    wxTimer         m_timer;
++    size_t          m_signature; ///< of what the 3D view was last asked to show
++};
 +} // namespace
 +
 +
@@ -16284,6 +17528,9 @@ index 0000000000..f4a9f55083
 +
 +    // Colours given to nets in the schematic editor are shown on the board.
 +    new NET_COLOR_SYNC( aFrame );
++
++    // The selection is shown in the 3D view too.
++    new SELECTION_3D_WATCH( aFrame );
 +
 +    // The board in 3D, in this tab, shows what the 2D board shows (and the other way).
 +    VIEW3D_FOLLOWER* follower = new VIEW3D_FOLLOWER( aFrame );
@@ -17664,10 +18911,10 @@ index 0000000000..6bb004e7f2
 +#endif // KISTUDIO_VIEW3D_H
 diff --git a/kistudio/shell/kistudio_workspace.cpp b/kistudio/shell/kistudio_workspace.cpp
 new file mode 100644
-index 0000000000..a8279586fd
+index 0000000000..2062b70e2f
 --- /dev/null
 +++ b/kistudio/shell/kistudio_workspace.cpp
-@@ -0,0 +1,6057 @@
+@@ -0,0 +1,6157 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -17727,6 +18974,11 @@ index 0000000000..a8279586fd
 +#include <tool/tool_manager.h>
 +#include <view/view_controls.h>
 +#include <widgets/wx_aui_utils.h>
++
++#ifdef KICAD_IPC_API
++#include <api/api_plugin_manager.h>
++#include <api/api_server.h>
++#endif
 +
 +#include <wx/app.h>
 +#include <wx/artprov.h>
@@ -22553,20 +23805,106 @@ index 0000000000..a8279586fd
 +namespace
 +{
 +/// Number of the set of defaults below; raise it when a default is added.
-+const int SHELL_DEFAULTS_VERSION = 1;
++const int SHELL_DEFAULTS_VERSION = 2;
++
++
++/// The installer leaves this file in the program's resources when the user asked it to turn
++/// on KiCad's API server ("so that AI agents and MCP servers can work in KiStudio").
++const wxChar* const API_ON_FIRST_START_FILE = wxS( "api-on-first-start.txt" );
++
++
++/**
++ * KiCad's API server (Preferences > Plugins > Enable KiCad API) is what plugins of the new
++ * kind, scripts with kicad-python and the AI agents and MCP servers that work in an open
++ * KiCad talk to.  Turned on here, it is started at once rather than at the next start.
++ */
++void enableApiServer( COMMON_SETTINGS* aSettings )
++{
++#ifdef KICAD_IPC_API
++    aSettings->m_Api.enable_server = true;
++
++    // The first frame is attached before the program makes its API server (which starts
++    // by itself when the preference is on); once the program is up, it is there.
++    wxTheApp->CallAfter(
++            []()
++            {
++                if( !PgmOrNull() )
++                    return;
++
++                if( !Pgm().GetApiServer().Running() )
++                    Pgm().GetApiServer().Start();
++
++                Pgm().GetPluginManager().ReloadPlugins();
++            } );
++#else
++    wxUnusedVar( aSettings );
++#endif
++}
++
++
++/**
++ * The Python that plugins of the new kind run with is a preference shared with an installed
++ * KiCad of the same series, and it can name a KiCad that has since been removed.  Then
++ * KiStudio's own Python takes its place, which is what KiCad finds when the preference is
++ * empty.
++ */
++void checkPluginPython( COMMON_SETTINGS* aSettings )
++{
++#if defined( KICAD_IPC_API ) && defined( __WXMSW__ )
++    const wxString saved = aSettings->m_Api.python_interpreter;
++
++    if( !saved.IsEmpty() && wxFileName::FileExists( saved ) )
++        return;
++
++    wxFileName own( wxStandardPaths::Get().GetExecutablePath() );
++    own.SetFullName( wxS( "pythonw.exe" ) );
++
++    if( !own.FileExists() || own.GetFullPath() == saved )
++        return;
++
++    aSettings->m_Api.python_interpreter = own.GetFullPath();
++
++    wxTheApp->CallAfter(
++            []()
++            {
++                if( PgmOrNull() )
++                    Pgm().GetPluginManager().HandlePythonInterpreterChanged();
++            } );
++#else
++    wxUnusedVar( aSettings );
++#endif
++}
 +
 +
 +/**
 + * Preferences the shell starts out with where they differ from KiCad's.  Each set is
-+ * applied once per user (a small file in KiCad's settings folder records it), so a
-+ * preference the user changes afterwards stays changed.
++ * applied once per user (a small file in KiCad's settings folder records the last set
++ * applied), so a preference the user changes afterwards stays changed.
 + *
 + * 1: the mouse wheel zooms about the pointer.  KiCad's default centres the view on the
 + *    pointer and moves the pointer to the centre; where the pointer cannot be moved by a
 + *    program (Wayland, WSLg) every further step then zooms about the first position.
++ * 2: KiCad's API server is on, when the installer was asked for it (it leaves
++ *    API_ON_FIRST_START_FILE in the program's resources).
 + */
 +void applyShellDefaults( EDA_BASE_FRAME* aFrame )
 +{
++    if( !PgmOrNull() )
++        return;
++
++    COMMON_SETTINGS* settings = Pgm().GetCommonSettings();
++
++    if( !settings )
++        return;
++
++    static bool pythonChecked = false;
++
++    if( !pythonChecked )
++    {
++        pythonChecked = true;
++        checkPluginPython( settings );
++    }
++
 +    wxFileName marker( PATHS::GetUserSettingsPath(), wxS( "kistudio_defaults.txt" ) );
 +    long       applied = 0;
 +
@@ -22579,15 +23917,21 @@ index 0000000000..a8279586fd
 +            text.Trim().ToLong( &applied );
 +    }
 +
-+    if( applied >= SHELL_DEFAULTS_VERSION || !PgmOrNull() )
++    if( applied >= SHELL_DEFAULTS_VERSION )
 +        return;
 +
-+    COMMON_SETTINGS* settings = Pgm().GetCommonSettings();
++    if( applied < 1 )
++        settings->m_Input.center_on_zoom = false;
 +
-+    if( !settings )
-+        return;
++    if( applied < 2 )
++    {
++        wxFileName request( PATHS::GetStockDataPath() + wxS( "/resources/kistudio" ),
++                            API_ON_FIRST_START_FILE );
 +
-+    settings->m_Input.center_on_zoom = false;
++        if( request.FileExists() )
++            enableApiServer( settings );
++    }
++
 +    Pgm().SaveCommonSettings();
 +
 +    wxFFile file( marker.GetFullPath(), wxS( "w" ) );
@@ -22596,10 +23940,13 @@ index 0000000000..a8279586fd
 +        file.Write( wxString::Format( wxS( "%d\n" ), SHELL_DEFAULTS_VERSION ) );
 +
 +    // A frame that was created before this read the old value.
-+    if( EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>( aFrame ) )
++    if( applied < 1 )
 +    {
-+        if( drawFrame->GetCanvas() && drawFrame->GetCanvas()->GetViewControls() )
-+            drawFrame->GetCanvas()->GetViewControls()->LoadSettings();
++        if( EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>( aFrame ) )
++        {
++            if( drawFrame->GetCanvas() && drawFrame->GetCanvas()->GetViewControls() )
++                drawFrame->GetCanvas()->GetViewControls()->LoadSettings();
++        }
 +    }
 +}
 +

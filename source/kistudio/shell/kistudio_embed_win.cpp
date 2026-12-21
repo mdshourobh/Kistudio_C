@@ -1138,6 +1138,67 @@ void EMBED::StopWatchingAround()
 }
 
 
+bool EMBED::IsWatching( wxTopLevelWindow* aDialog )
+{
+    HWND dialog = hwndOf( aDialog );
+
+    return dialog && dialog == s_around.dialog && s_around.hook && !s_around.ancestors.empty();
+}
+
+
+wxTopLevelWindow* EMBED::UnreachableDialogIn( wxWindow* aContainer )
+{
+    HWND container = hwndOf( aContainer );
+
+    if( !container || !::IsWindowVisible( container ) )
+        return nullptr;
+
+    HWND root = ::GetAncestor( container, GA_ROOT );
+
+    if( !root || !::IsWindowEnabled( root ) )
+        return nullptr;
+
+    // Another window of the program is the one in use (a detached editor, a message): the
+    // windows behind it may well be disabled, and are reached again through it.
+    HWND active = ::GetActiveWindow();
+
+    if( active && active != root && !::IsChild( root, active ) )
+        return nullptr;
+
+    HWND front = ::GetWindow( root, GW_ENABLEDPOPUP );
+
+    if( front && front != root && ::IsWindowVisible( front ) )
+        return nullptr;
+
+    if( inMenuMode() || ::GetCapture() )
+        return nullptr;
+
+    for( HWND child = ::GetWindow( container, GW_CHILD ); child; child = ::GetWindow( child, GW_HWNDNEXT ) )
+    {
+        // A dialog placed here, shown, and itself ready for input (one that has opened a
+        // window of its own in front of it is disabled, and waits for that window).
+        if( !::IsWindowVisible( child ) || !::IsWindowEnabled( child )
+            || !::GetProp( child, PROPERTY_HOSTED ) )
+        {
+            continue;
+        }
+
+        wxTopLevelWindow* dialog = dynamic_cast<wxTopLevelWindow*>( wxFindWinFromHandle( child ) );
+
+        if( !dialog )
+            continue;
+
+        for( HWND window = container; window && window != root; window = ::GetAncestor( window, GA_PARENT ) )
+        {
+            if( !::IsWindowEnabled( window ) )
+                return dialog;
+        }
+    }
+
+    return nullptr;
+}
+
+
 void EMBED::NoteCloseButtons()
 {
     // A close button and Alt+F4 both arrive as a system command, before the request to

@@ -1,0 +1,6 @@
+KiStudio's installer was asked to turn on KiCad's API server.
+
+The first time each user starts KiStudio, Preferences > Plugins > "Enable KiCad API" is
+turned on once, so that plugins of the new kind (IPC API), scripts that use kicad-python
+and AI agents and MCP servers can work in the open KiStudio. It can be turned off there
+again, and stays off.

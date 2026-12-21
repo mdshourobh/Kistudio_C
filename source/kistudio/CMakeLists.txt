@@ -138,6 +138,16 @@ target_link_libraries( kicad kistudio_shell )
 target_compile_definitions( 3d-viewer PRIVATE KISTUDIO_UI )
 target_link_libraries( 3d-viewer PRIVATE kistudio_shell )
 
+# The selection of the PCB editor drawn in the 3D view; it needs the 3D viewer's headers
+# and OpenGL loader, so it is built as part of that library.
+set( KISTUDIO_3D_SRCS ${CMAKE_CURRENT_SOURCE_DIR}/shell/kistudio_selection3d.cpp )
+target_sources( 3d-viewer PRIVATE ${KISTUDIO_3D_SRCS} )
+set_source_files_properties( ${KISTUDIO_3D_SRCS}
+    TARGET_DIRECTORY 3d-viewer
+    PROPERTIES SKIP_PRECOMPILE_HEADERS ON
+    )
+target_include_directories( 3d-viewer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} )
+
 # KiCad's other editors and tools as tabs of the workspace.  The symbol editor and the
 # footprint editor are part of the schematic and PCB modules above.  The Gerber viewer,
 # the drawing sheet editor and the calculator are modules of their own, which the project

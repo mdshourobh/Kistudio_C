@@ -1435,6 +1435,19 @@ void EMBED::StopWatchingAround()
     s_around = AROUND();
 }
 
+bool EMBED::IsWatching( wxTopLevelWindow* aDialog )
+{
+    GtkWidget* widget = aDialog ? aDialog->GetHandle() : nullptr;
+    return widget && widget == s_watchedDialog;
+}
+
+
+wxTopLevelWindow* EMBED::UnreachableDialogIn( wxWindow* aContainer )
+{
+    // GTK gives input to a dialog placed in a window by itself.
+    return nullptr;
+}
+
 
 void EMBED::NoteCloseButtons()
 {

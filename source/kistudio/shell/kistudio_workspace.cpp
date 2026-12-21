@@ -58,6 +58,11 @@
 #include <view/view_controls.h>
 #include <widgets/wx_aui_utils.h>
 
+#ifdef KICAD_IPC_API
+#include <api/api_plugin_manager.h>
+#include <api/api_server.h>
+#endif
+
 #include <wx/app.h>
 #include <wx/artprov.h>
 #include <wx/aui/framemanager.h>
@@ -4883,20 +4888,106 @@ void PROJECT_BROWSER::onItemMenu( wxTreeEvent& aEvent )
 namespace
 {
 /// Number of the set of defaults below; raise it when a default is added.
-const int SHELL_DEFAULTS_VERSION = 1;
+const int SHELL_DEFAULTS_VERSION = 2;
+
+
+/// The installer leaves this file in the program's resources when the user asked it to turn
+/// on KiCad's API server ("so that AI agents and MCP servers can work in KiStudio").
+const wxChar* const API_ON_FIRST_START_FILE = wxS( "api-on-first-start.txt" );
+
+
+/**
+ * KiCad's API server (Preferences > Plugins > Enable KiCad API) is what plugins of the new
+ * kind, scripts with kicad-python and the AI agents and MCP servers that work in an open
+ * KiCad talk to.  Turned on here, it is started at once rather than at the next start.
+ */
+void enableApiServer( COMMON_SETTINGS* aSettings )
+{
+#ifdef KICAD_IPC_API
+    aSettings->m_Api.enable_server = true;
+
+    // The first frame is attached before the program makes its API server (which starts
+    // by itself when the preference is on); once the program is up, it is there.
+    wxTheApp->CallAfter(
+            []()
+            {
+                if( !PgmOrNull() )
+                    return;
+
+                if( !Pgm().GetApiServer().Running() )
+                    Pgm().GetApiServer().Start();
+
+                Pgm().GetPluginManager().ReloadPlugins();
+            } );
+#else
+    wxUnusedVar( aSettings );
+#endif
+}
+
+
+/**
+ * The Python that plugins of the new kind run with is a preference shared with an installed
+ * KiCad of the same series, and it can name a KiCad that has since been removed.  Then
+ * KiStudio's own Python takes its place, which is what KiCad finds when the preference is
+ * empty.
+ */
+void checkPluginPython( COMMON_SETTINGS* aSettings )
+{
+#if defined( KICAD_IPC_API ) && defined( __WXMSW__ )
+    const wxString saved = aSettings->m_Api.python_interpreter;
+
+    if( !saved.IsEmpty() && wxFileName::FileExists( saved ) )
+        return;
+
+    wxFileName own( wxStandardPaths::Get().GetExecutablePath() );
+    own.SetFullName( wxS( "pythonw.exe" ) );
+
+    if( !own.FileExists() || own.GetFullPath() == saved )
+        return;
+
+    aSettings->m_Api.python_interpreter = own.GetFullPath();
+
+    wxTheApp->CallAfter(
+            []()
+            {
+                if( PgmOrNull() )
+                    Pgm().GetPluginManager().HandlePythonInterpreterChanged();
+            } );
+#else
+    wxUnusedVar( aSettings );
+#endif
+}
 
 
 /**
  * Preferences the shell starts out with where they differ from KiCad's.  Each set is
- * applied once per user (a small file in KiCad's settings folder records it), so a
- * preference the user changes afterwards stays changed.
+ * applied once per user (a small file in KiCad's settings folder records the last set
+ * applied), so a preference the user changes afterwards stays changed.
  *
  * 1: the mouse wheel zooms about the pointer.  KiCad's default centres the view on the
  *    pointer and moves the pointer to the centre; where the pointer cannot be moved by a
  *    program (Wayland, WSLg) every further step then zooms about the first position.
+ * 2: KiCad's API server is on, when the installer was asked for it (it leaves
+ *    API_ON_FIRST_START_FILE in the program's resources).
  */
 void applyShellDefaults( EDA_BASE_FRAME* aFrame )
 {
+    if( !PgmOrNull() )
+        return;
+
+    COMMON_SETTINGS* settings = Pgm().GetCommonSettings();
+
+    if( !settings )
+        return;
+
+    static bool pythonChecked = false;
+
+    if( !pythonChecked )
+    {
+        pythonChecked = true;
+        checkPluginPython( settings );
+    }
+
     wxFileName marker( PATHS::GetUserSettingsPath(), wxS( "kistudio_defaults.txt" ) );
     long       applied = 0;
 
@@ -4909,15 +5000,21 @@ void applyShellDefaults( EDA_BASE_FRAME* aFrame )
             text.Trim().ToLong( &applied );
     }
 
-    if( applied >= SHELL_DEFAULTS_VERSION || !PgmOrNull() )
+    if( applied >= SHELL_DEFAULTS_VERSION )
         return;
 
-    COMMON_SETTINGS* settings = Pgm().GetCommonSettings();
+    if( applied < 1 )
+        settings->m_Input.center_on_zoom = false;
 
-    if( !settings )
-        return;
+    if( applied < 2 )
+    {
+        wxFileName request( PATHS::GetStockDataPath() + wxS( "/resources/kistudio" ),
+                            API_ON_FIRST_START_FILE );
 
-    settings->m_Input.center_on_zoom = false;
+        if( request.FileExists() )
+            enableApiServer( settings );
+    }
+
     Pgm().SaveCommonSettings();
 
     wxFFile file( marker.GetFullPath(), wxS( "w" ) );
@@ -4926,10 +5023,13 @@ void applyShellDefaults( EDA_BASE_FRAME* aFrame )
         file.Write( wxString::Format( wxS( "%d\n" ), SHELL_DEFAULTS_VERSION ) );
 
     // A frame that was created before this read the old value.
-    if( EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>( aFrame ) )
+    if( applied < 1 )
     {
-        if( drawFrame->GetCanvas() && drawFrame->GetCanvas()->GetViewControls() )
-            drawFrame->GetCanvas()->GetViewControls()->LoadSettings();
+        if( EDA_DRAW_FRAME* drawFrame = dynamic_cast<EDA_DRAW_FRAME*>( aFrame ) )
+        {
+            if( drawFrame->GetCanvas() && drawFrame->GetCanvas()->GetViewControls() )
+                drawFrame->GetCanvas()->GetViewControls()->LoadSettings();
+        }
     }
 }
 

@@ -29,7 +29,10 @@
 
 #include <wx/aui/framemanager.h>
 #include <wx/dialog.h>
+#include <wx/datetime.h>
 #include <wx/evtloop.h>
+#include <wx/ffile.h>
+#include <wx/filename.h>
 #include <wx/longlong.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
@@ -45,6 +48,11 @@ namespace
 // How often a docked dialog is looked at: whether it has been closed, and whether it
 // still fills the dock (KiCad restores a dialog's last position and size after showing it).
 const int CHECK_MS = 50;
+
+// The guard (DIALOG_DOCK::onGuard): how often it looks, and for how many looks in a row a
+// dialog has to be unreachable before it acts.
+const int GUARD_MS = 300;
+const int GUARD_PATIENCE_TICKS = 4;
 
 // How long after the toolkit has shown a dialog the dialog may take to say so itself.
 const int SHOW_GRACE_MS = 500;
@@ -174,6 +182,8 @@ public:
             m_closeAfter( false ),
             m_replayButton( 0 ),
             m_refused( 0 ),
+            m_unreachableTicks( 0 ),
+            m_rewatched( false ),
             m_columnWidth( -1 )
     {
         Hide();
@@ -187,6 +197,11 @@ public:
         m_afterTimer.SetOwner( this );
         Bind( wxEVT_TIMER, &DIALOG_DOCK::onAfterTimer, this, m_afterTimer.GetId() );
 
+        // Looks after the dialog whatever the dock believes about it (onGuard).
+        m_guardTimer.SetOwner( this );
+        Bind( wxEVT_TIMER, &DIALOG_DOCK::onGuard, this, m_guardTimer.GetId() );
+        m_guardTimer.Start( GUARD_MS );
+
         s_docks.push_back( this );
     }
 
@@ -194,6 +209,7 @@ public:
     {
         m_timer.Stop();
         m_afterTimer.Stop();
+        m_guardTimer.Stop();
 
         if( m_presented )
             EMBED::StopWatchingAround();
@@ -400,6 +416,18 @@ public:
         m_refused = 0;
         m_afterTimer.Stop();
 
+        m_unreachableTicks = 0;
+        m_rewatched = false;
+        watch();
+
+        m_presentedAt = wxGetLocalTimeMillis();
+        m_timer.Start( CHECK_MS );
+    }
+
+private:
+    /// Watch the editor around the dialog while it is shown in the dock.
+    void watch()
+    {
         EMBED::AROUND around;
 
         around.pressedOutside = [this]( const wxPoint& aPosition, int aButton )
@@ -423,12 +451,8 @@ public:
                                };
 
         EMBED::WatchAround( m_frame, m_dialog, around );
-
-        m_presentedAt = wxGetLocalTimeMillis();
-        m_timer.Start( CHECK_MS );
     }
 
-private:
     /// The rectangle of the drawing, the centre of the editor's layout, and the width of
     /// the column the dock is in (0 while the column does not exist).  False when the
     /// dock has no place in the layout.
@@ -633,6 +657,95 @@ private:
         }
     }
 
+    /**
+     * The guard.  The editor waits for a docked dialog and is disabled meanwhile; Windows
+     * gives no input to a window inside a disabled one, so the dock keeps the windows the
+     * dialog is in reachable (EMBED::WatchAround).  Should that ever stop while the dialog
+     * is waiting, nothing in the editor could be clicked, the dialog included, and it
+     * would wait for ever.  This looks a few times a second at the windows themselves,
+     * whatever the dock believes: a dialog that cannot be reached for about a second has
+     * its watch set up again, and becomes a window of its own (which Windows then looks
+     * after like any dialog) when that does not help.  Each time is noted in
+     * kistudio-dialog-guard.log in the temporary folder.
+     */
+    void onGuard( wxTimerEvent& aEvent )
+    {
+        wxTopLevelWindow* stuck = EMBED::UnreachableDialogIn( this );
+
+        if( !stuck )
+        {
+            m_unreachableTicks = 0;
+            return;
+        }
+
+        if( ++m_unreachableTicks < GUARD_PATIENCE_TICKS )
+            return;
+
+        m_unreachableTicks = 0;
+
+        const bool ours = m_dialog && stuck == m_dialog.get();
+        const bool watched = EMBED::IsWatching( stuck );
+
+        if( ours && m_presented && !watched && !m_rewatched )
+        {
+            noteRescue( stuck, wxS( "watch set up again" ), ours, watched );
+            m_rewatched = true;
+            watch();
+            return;
+        }
+
+        noteRescue( stuck, wxS( "made a window of its own" ), ours, watched );
+
+        if( ours )
+        {
+            popOut();
+            return;
+        }
+
+        // A dialog the dock no longer knows about: it is shown in the middle of the
+        // editor, and the panel goes away.
+        const wxRect frame = m_frame->GetScreenRect();
+        wxRect       place( stuck->GetSize() );
+
+        place.x = frame.x + std::max( 0, ( frame.width - place.width ) / 2 );
+        place.y = frame.y + std::max( 0, ( frame.height - place.height ) / 2 );
+
+        EMBED::Detach( stuck, place );
+        stuck->Raise();
+
+        if( !m_presented )
+        {
+            if( wxAuiManager* manager = wxAuiManager::GetManager( m_frame ) )
+            {
+                wxAuiPaneInfo& pane = manager->GetPane( this );
+
+                if( pane.IsOk() && pane.IsShown() )
+                {
+                    pane.Hide();
+                    manager->Update();
+                }
+            }
+        }
+    }
+
+    /// A line about what the guard did and in what state it found the dock.
+    void noteRescue( wxTopLevelWindow* aDialog, const wxString& aWhat, bool aOurs, bool aWatched )
+    {
+        wxFileName log( wxFileName::GetTempDir(), wxS( "kistudio-dialog-guard.log" ) );
+        wxFFile    file( log.GetFullPath(), wxS( "a" ) );
+
+        if( !file.IsOpened() )
+            return;
+
+        file.Write( wxString::Format( wxS( "%s  %s: %s (known %d, shown in dock %d, watched %d, "
+                                           "finishing %d, used %d, undecided %d, refused %d)\n" ),
+                                      wxDateTime::Now().FormatISOCombined( ' ' ),
+                                      aDialog->GetTitle(), aWhat, aOurs ? 1 : 0,
+                                      m_presented ? 1 : 0, aWatched ? 1 : 0,
+                                      m_finishing ? 1 : 0, m_used ? 1 : 0,
+                                      m_undecided ? 1 : 0, m_refused ) );
+    }
+
     /// The rectangle of the column of panels the dock is in, on the screen.
     wxRect columnOnScreen()
     {
@@ -828,6 +941,8 @@ private:
     bool                m_closeAfter;  ///< then the window is to close
     int                 m_replayButton; ///< then this click is to be made again, or 0
     int                 m_refused;     ///< clicks elsewhere that could not finish m_dialog
+    int                 m_unreachableTicks; ///< guard checks that found a dialog unreachable
+    bool                m_rewatched;   ///< the watch of m_dialog has been set up again once
     wxPoint             m_replayAt;
     wxLongLong          m_finishAsked;
     int                 m_columnWidth; ///< width of the column before the dialog came
@@ -835,6 +950,7 @@ private:
     wxPoint             m_origin;
     wxTimer             m_timer;
     wxTimer             m_afterTimer;  ///< what follows the dialog
+    wxTimer             m_guardTimer;  ///< that a dialog in the dock can always be answered
 };
 
 

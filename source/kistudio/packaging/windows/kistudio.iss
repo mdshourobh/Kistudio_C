@@ -13,10 +13,22 @@
   #expr FileClose(VersionFile)
   #undef VersionFile
 #endif
+#ifndef PythonVersion
+  #define PythonVersion "3"
+#endif
 #ifndef KiCadVersion
   #define KiCadVersion "10.0.8"
 #endif
 #define KiCadSeries Copy(KiCadVersion, 1, RPos(".", KiCadVersion) - 1)
+
+; KiCad's 3D models, at the release's tag.  Downloaded during setup (about 690 MB) rather
+; than packed: they are 3.4 GB unpacked.  build-windows.ps1 gives the size the archive
+; unpacks to (ModelsSize), so that the disk space is checked first.
+#define ModelsUrl "https://gitlab.com/kicad/libraries/kicad-packages3D/-/archive/" + KiCadVersion + "/kicad-packages3D-" + KiCadVersion + ".zip"
+#define ModelsFolder "kicad-packages3D-" + KiCadVersion
+#ifndef ModelsSize
+  #define ModelsSize "3387732675"
+#endif
 
 [Setup]
 AppId={{6C1F8B0E-52A4-4F5B-9D0A-7C2E94B3A651}
@@ -49,27 +61,57 @@ WizardStyle=modern
 ChangesEnvironment=yes
 ChangesAssociations=yes
 CloseApplications=yes
+; What is installed, listed before anything is chosen (made by build-windows.ps1).
+#ifdef ContentsFile
+InfoBeforeFile={#ContentsFile}
+#endif
+; The 3D models are downloaded as a .zip archive.
+ArchiveExtraction=full
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Types]
-Name: "full"; Description: "KiStudio with KiCad's libraries"
-Name: "compact"; Description: "KiStudio only (no libraries)"
+Name: "full"; Description: "Everything KiCad's own installer puts on a PC (3D models downloaded)"
+Name: "compact"; Description: "KiStudio only (no libraries, 3D models, demos or translations)"
 Name: "custom"; Description: "Custom"; Flags: iscustom
 
 [Components]
-Name: "program"; Description: "KiStudio (KiCad {#KiCadVersion} with the KiStudio workspace)"; Types: full compact custom; Flags: fixed
+Name: "program"; Description: "KiStudio: KiCad {#KiCadVersion} with the workspace, kicad-cli, Python 3 with pcbnew, wxPython, pip and kicad-python"; Types: full compact custom; Flags: fixed
 Name: "libraries"; Description: "KiCad's symbol, footprint and template libraries"; Types: full
+Name: "models"; Description: "KiCad's 3D models of the footprints (downloaded during setup: 690 MB)"; Types: full
+Name: "demos"; Description: "KiCad's demo projects"; Types: full
+Name: "translations"; Description: "Translations of KiCad (Preferences > Set Language)"; Types: full
 
 [Tasks]
 Name: "commands"; Description: "Put KiCad's commands on the PATH (kicad, kicad-cli, pcbnew ...)"; GroupDescription: "So that scripts and AI agents that work with KiCad find and start KiStudio:"
 Name: "associate"; Description: "Open KiCad projects, schematics and boards with KiStudio"; GroupDescription: "So that scripts and AI agents that work with KiCad find and start KiStudio:"
-Name: "models"; Description: "Use the 3D models of the KiCad {#KiCadSeries} that is installed on this PC"; GroupDescription: "3D models (not part of this package):"; Check: StockModelsFound
+Name: "agents"; Description: "Let AI agents and MCP servers find KiStudio (sets KICAD_PYTHON, KICAD_CLI_PATH, KICAD_APP_PATH)"; GroupDescription: "So that scripts and AI agents that work with KiCad find and start KiStudio:"
+Name: "api"; Description: "Turn on KiCad's API server, through which agents, MCP servers and plugins work in the open KiStudio"; GroupDescription: "So that scripts and AI agents that work with KiCad find and start KiStudio:"
+Name: "models"; Description: "Use the 3D models of the KiCad {#KiCadSeries} installed on this PC instead of downloading them (a link, nothing is copied)"; GroupDescription: "3D models:"; Check: StockModelsFound
+Name: "toolicons"; Description: "Start menu entries for the KiStudio Command Prompt and KiCad's other programs"; GroupDescription: "Shortcuts:"
 Name: "desktopicon"; Description: "Put a KiStudio shortcut on the Desktop"; GroupDescription: "Shortcuts:"; Flags: unchecked
 
+[Dirs]
+; The user's KiCad folders, as KiCad makes them when it starts (KiCad's paths.cpp).  Kept when
+; KiStudio is removed: they hold the user's own work.
+Name: "{userdocs}\KiCad\{#KiCadSeries}\projects"; Flags: uninsneveruninstall
+Name: "{userdocs}\KiCad\{#KiCadSeries}\symbols"; Flags: uninsneveruninstall
+Name: "{userdocs}\KiCad\{#KiCadSeries}\footprints"; Flags: uninsneveruninstall
+Name: "{userdocs}\KiCad\{#KiCadSeries}\3dmodels"; Flags: uninsneveruninstall
+Name: "{userdocs}\KiCad\{#KiCadSeries}\template"; Flags: uninsneveruninstall
+Name: "{userdocs}\KiCad\{#KiCadSeries}\plugins"; Flags: uninsneveruninstall
+Name: "{userdocs}\KiCad\{#KiCadSeries}\scripting"; Flags: uninsneveruninstall
+Name: "{userdocs}\KiCad\{#KiCadSeries}\3rdparty"; Flags: uninsneveruninstall
+
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Components: program; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Components: program; Excludes: "\share\kicad\demos,\share\kicad\internat,\share\locale"; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceDir}\share\kicad\demos\*"; DestDir: "{app}\share\kicad\demos"; Components: demos; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceDir}\share\kicad\internat\*"; DestDir: "{app}\share\kicad\internat"; Components: translations; Flags: recursesubdirs createallsubdirs ignoreversion
+Source: "{#SourceDir}\share\locale\*"; DestDir: "{app}\share\locale"; Components: translations; Flags: recursesubdirs createallsubdirs ignoreversion
+; Downloaded and unpacked by setup; moved to share\kicad\3dmodels afterwards (MoveModels).
+Source: "{#ModelsUrl}"; DestName: "kicad-packages3D.zip"; DestDir: "{app}\share\kicad\3dmodels.download"; Components: models; ExternalSize: {#ModelsSize}; Check: ModelsDownloadWanted; Flags: external download extractarchive recursesubdirs createallsubdirs ignoreversion
+Source: "api-on-first-start.txt"; DestDir: "{app}\share\kicad\resources\kistudio"; Tasks: api; Flags: ignoreversion
 Source: "{#LibrariesDir}\*"; DestDir: "{app}"; Components: libraries; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "{#LicenseDir}\LICENSE*"; DestDir: "{app}\share\doc\kistudio"; Components: program; Flags: ignoreversion
 Source: "{#LicenseDir}\AUTHORS.txt"; DestDir: "{app}\share\doc\kistudio"; Components: program; Flags: ignoreversion
@@ -77,6 +119,14 @@ Source: "{#LicenseDir}\AUTHORS.txt"; DestDir: "{app}\share\doc\kistudio"; Compon
 [Icons]
 Name: "{autoprograms}\KiStudio"; Filename: "{app}\bin\kicad.exe"; AppUserModelID: "KiStudio.Workspace"; IconFilename: "{app}\share\kistudio\kistudio.ico"; Comment: "Schematic and PCB design in one workspace (KiCad {#KiCadSeries} engine)"
 Name: "{autodesktop}\KiStudio"; Filename: "{app}\bin\kicad.exe"; AppUserModelID: "KiStudio.Workspace"; IconFilename: "{app}\share\kistudio\kistudio.ico"; Tasks: desktopicon
+; What KiCad's installer puts in its Start menu folder.
+Name: "{autoprograms}\KiStudio Tools\KiStudio Command Prompt"; Filename: "{cmd}"; Parameters: "/k ""{app}\bin\kistudio-cmd.bat"""; WorkingDir: "{userdocs}"; Comment: "kicad-cli, KiStudio's Python and pip"; Tasks: toolicons
+Name: "{autoprograms}\KiStudio Tools\Schematic Editor (standalone)"; Filename: "{app}\bin\eeschema.exe"; Tasks: toolicons
+Name: "{autoprograms}\KiStudio Tools\PCB Editor (standalone)"; Filename: "{app}\bin\pcbnew.exe"; Tasks: toolicons
+Name: "{autoprograms}\KiStudio Tools\Gerber Viewer"; Filename: "{app}\bin\gerbview.exe"; Tasks: toolicons
+Name: "{autoprograms}\KiStudio Tools\Calculator Tools"; Filename: "{app}\bin\pcb_calculator.exe"; Tasks: toolicons
+Name: "{autoprograms}\KiStudio Tools\Image Converter"; Filename: "{app}\bin\bitmap2component.exe"; Tasks: toolicons
+Name: "{autoprograms}\KiStudio Tools\Drawing Sheet Editor"; Filename: "{app}\bin\pl_editor.exe"; Tasks: toolicons
 
 [Registry]
 ; Where KiStudio is, for programs that ask.
@@ -127,6 +177,10 @@ Filename: "{app}\bin\kicad.exe"; Description: "Start KiStudio"; Flags: nowait po
 Filename: "{cmd}"; Parameters: "/c rmdir ""{app}\share\kicad\3dmodels"""; Flags: runhidden; RunOnceId: "RemoveModelsLink"
 
 [UninstallDelete]
+; The downloaded 3D models (moved after setup unpacked them, so not in setup's log).  A link
+; to an installed KiCad's models has been removed by [UninstallRun] before this.
+Type: filesandordirs; Name: "{app}\share\kicad\3dmodels"
+Type: filesandordirs; Name: "{app}\share\kicad\3dmodels.download"
 ; What Python writes beside its modules when they are first used.
 Type: filesandordirs; Name: "{app}\bin\Lib"
 Type: filesandordirs; Name: "{app}\bin\scripting"
@@ -249,14 +303,212 @@ begin
     RegWriteExpandStringValue(RootKey, SubKey, 'Path', Changed);
 end;
 
+{ --- 3D models ------------------------------------------------------------------------------ }
+
+function ModelsDir(): string;
+begin
+  Result := ExpandConstant('{app}\share\kicad\3dmodels');
+end;
+
+function DownloadDir(): string;
+begin
+  Result := ExpandConstant('{app}\share\kicad\3dmodels.download');
+end;
+
+function GetFileAttributes(lpFileName: string): DWord;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
+
+{ A link (junction) to an installed KiCad's models, as the "models" task makes. }
+function IsLink(const Path: string): Boolean;
+var
+  Attributes: DWord;
+begin
+  Attributes := GetFileAttributes(Path);
+  Result := (Attributes <> $FFFFFFFF) and ((Attributes and $400) <> 0);
+end;
+
+{ Downloaded: not when the models are there already (an earlier installation downloaded
+  them), nor when the user chose the installed KiCad's models instead. }
+function ModelsDownloadWanted(): Boolean;
+begin
+  Result := not WizardIsTaskSelected('models')
+            and not (DirExists(ModelsDir()) and not IsLink(ModelsDir())
+                     and FileExists(ModelsDir() + '\Resistor_SMD.3dshapes\R_0603_1608Metric.step'));
+end;
+
+{ Setup unpacked the archive into 3dmodels.download\kicad-packages3D-<version>: the models go
+  where KiCad looks for them (its 3D model folder variable is share\kicad\3dmodels). }
+procedure MoveModels();
+var
+  Unpacked: string;
+begin
+  Unpacked := DownloadDir() + '\{#ModelsFolder}';
+
+  if not DirExists(Unpacked) then
+    exit;
+
+  { The repository's own files are not models. }
+  DelTree(Unpacked + '\.github', True, True, True);
+  DelTree(Unpacked + '\CMakeModules', True, True, True);
+  DeleteFile(Unpacked + '\CMakeLists.txt');
+  DeleteFile(Unpacked + '\.gitignore');
+  DeleteFile(Unpacked + '\.gitattributes');
+
+  { A link is only removed, never what it leads to (DelTree does not go into a link). }
+  if DirExists(ModelsDir()) then
+    DelTree(ModelsDir(), True, True, True);
+
+  if RenameFile(Unpacked, ModelsDir()) then
+    DelTree(DownloadDir(), True, True, True)
+  else
+    Log('The 3D models could not be moved to ' + ModelsDir());
+end;
+
+{ --- environment for AI agents and MCP servers --------------------------------------------------- }
+
+procedure SetVariable(const Name, Value: string; Wanted: Boolean);
+var
+  RootKey: Integer;
+  SubKey, Present: string;
+begin
+  EnvironmentKey(RootKey, SubKey);
+
+  if Wanted then
+    RegWriteStringValue(RootKey, SubKey, Name, Value)
+  { Only a value that names this KiStudio is taken away. }
+  else if RegQueryStringValue(RootKey, SubKey, Name, Present) and (CompareText(Present, Value) = 0) then
+    RegDeleteValue(RootKey, SubKey, Name);
+end;
+
+procedure SetAgentVariables(Wanted: Boolean);
+begin
+  SetVariable('KICAD_PYTHON', ExpandConstant('{app}\bin\python.exe'), Wanted);
+  SetVariable('KICAD_CLI_PATH', ExpandConstant('{app}\bin\kicad-cli.exe'), Wanted);
+  SetVariable('KICAD_APP_PATH', ExpandConstant('{app}'), Wanted);
+end;
+
+{ --- choices that depend on this PC --------------------------------------------------------------- }
+
+var
+  ComponentsChosen, TasksChosen: Boolean;
+
+{ An earlier KiStudio installation, whose choices setup starts from. }
+function PreviousInstallation(): Boolean;
+var
+  Key: string;
+begin
+  Key := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6C1F8B0E-52A4-4F5B-9D0A-7C2E94B3A651}_is1';
+  Result := RegValueExists(HKLM64, Key, 'Inno Setup: Setup Type')
+            or RegValueExists(HKCU, Key, 'Inno Setup: Setup Type');
+end;
+
+{ The choices this PC suggests are made once, for a first installation, and not over the
+  command line's (/COMPONENTS, /TASKS, /MERGETASKS). Setup goes through the pages also when
+  it is silent, so this is done when the pages are shown. }
+function SuggestChoices(): Boolean;
+var
+  Tail: string;
+begin
+  Tail := Uppercase(GetCmdTail());
+  Result := (StockKiCadDir() <> '') and not PreviousInstallation()
+            and (Pos('/COMPONENTS', Tail) = 0) and (Pos('TASKS', Tail) = 0);
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if not SuggestChoices() then
+    exit;
+
+  { With KiCad's own installation on the PC, its 3D models are linked rather than downloaded,
+    and the agents keep finding that KiCad unless the user chooses otherwise. }
+  if (CurPageID = wpSelectComponents) and not ComponentsChosen then
+  begin
+    ComponentsChosen := True;
+
+    if StockModelsFound() then
+      WizardSelectComponents('!models');
+  end;
+
+  if (CurPageID = wpSelectTasks) and not TasksChosen then
+  begin
+    TasksChosen := True;
+
+    if StockKiCadDir() <> '' then
+      WizardSelectTasks('!agents');
+
+    if not WizardIsComponentSelected('models') and StockModelsFound() then
+      WizardSelectTasks('models');
+  end;
+end;
+
+{ The Ready page lists, besides the choices, everything setup does to the PC. }
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+                         MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: string): string;
+var
+  Text: string;
+begin
+  Text := MemoDirInfo + NewLine + NewLine;
+
+  if MemoTypeInfo <> '' then
+    Text := Text + MemoTypeInfo + NewLine + NewLine;
+
+  if MemoComponentsInfo <> '' then
+    Text := Text + MemoComponentsInfo + NewLine + NewLine;
+
+  if MemoGroupInfo <> '' then
+    Text := Text + MemoGroupInfo + NewLine + NewLine;
+
+  if MemoTasksInfo <> '' then
+    Text := Text + MemoTasksInfo + NewLine + NewLine;
+
+  Text := Text + 'Programs (in ' + ExpandConstant('{app}\bin') + '):' + NewLine
+          + Space + 'KiStudio (kicad.exe), eeschema, pcbnew, gerbview, pl_editor, pcb_calculator, bitmap2component' + NewLine
+          + Space + 'kicad-cli (command line: plots, Gerbers, BOM, ERC/DRC, STEP)' + NewLine
+          + Space + 'Python {#PythonVersion} with pcbnew, wxPython, pip and the packages listed before' + NewLine
+          + Space + 'ngspice (simulator) and its code models' + NewLine + NewLine;
+
+  Text := Text + 'Folders:' + NewLine;
+
+  if WizardIsComponentSelected('libraries') then
+    Text := Text + Space + ExpandConstant('{app}\share\kicad\symbols, footprints, template') + NewLine;
+
+  if WizardIsComponentSelected('models') then
+    Text := Text + Space + ExpandConstant('{app}\share\kicad\3dmodels') + ' (downloaded from gitlab.com/kicad: 690 MB, 3.4 GB unpacked)' + NewLine
+  else if WizardIsTaskSelected('models') then
+    Text := Text + Space + ExpandConstant('{app}\share\kicad\3dmodels') + ' -> ' + StockModelsDir('') + NewLine;
+
+  if WizardIsComponentSelected('demos') then
+    Text := Text + Space + ExpandConstant('{app}\share\kicad\demos') + NewLine;
+
+  Text := Text + Space + ExpandConstant('{userdocs}\KiCad\{#KiCadSeries}') + ' (projects, symbols, footprints, 3dmodels, template, plugins, scripting, 3rdparty)' + NewLine;
+
+  if WizardIsTaskSelected('agents') then
+    Text := Text + NewLine + 'Environment:' + NewLine
+            + Space + 'KICAD_PYTHON=' + ExpandConstant('{app}\bin\python.exe') + NewLine
+            + Space + 'KICAD_CLI_PATH=' + ExpandConstant('{app}\bin\kicad-cli.exe') + NewLine
+            + Space + 'KICAD_APP_PATH=' + ExpandConstant('{app}') + NewLine;
+
+  if WizardIsTaskSelected('commands') then
+    Text := Text + Space + 'PATH + ' + CommandsDir() + NewLine;
+
+  Result := Text;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
+  begin
     SetOnPath(CommandsDir(), WizardIsTaskSelected('commands'));
+    SetAgentVariables(WizardIsTaskSelected('agents'));
+    MoveModels();
+  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
     SetOnPath(CommandsDir(), False);
+    SetAgentVariables(False);
+  end;
 end;

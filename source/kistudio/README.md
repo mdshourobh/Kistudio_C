@@ -402,6 +402,14 @@ of the editor and not as a pop-up window (`shell/kistudio_dialog_dock.cpp`):
     its panel goes out of sight or has less room than the dialog needs (the window
     was made smaller, the panel was hidden by a change of arrangement), and when two
     clicks elsewhere in the editor could not finish it;
+  - a guard looks a few times a second at the windows themselves, whatever the dock
+    believes (`EMBED::UnreachableDialogIn`): a docked dialog that is shown and waiting
+    while a window it is in takes no input (the editor's frame, disabled by KiCad while
+    it waits) and nothing else of the program is in front, for about a second, has the
+    watch that keeps it reachable set up again; if it is still unreachable after that,
+    it becomes a pop-up window. This is what was left of the freeze in which the PCB
+    tab took no input at all while a dialog waited in the side panel. Each time is
+    noted in `kistudio-dialog-guard.log` in the temporary folder;
 - what the dialog opens in turn (the symbol chooser, the simulation model editor,
   messages) are pop-up windows in front of the workspace, and are answered first: a
   click elsewhere does nothing while one of them is open;
@@ -466,6 +474,24 @@ Everything on the project page opens in the workspace (`AttachTool`, `OpenTool` 
   window of its own like the others.
 - Where frames are not hosted (`KISTUDIO_EMBED=0`, other platforms) the project manager
   starts the separate programs as stock KiCad does.
+
+## The selection in 3D
+
+KiCad's 3D view shows a selected footprint by tinting its model and nothing else of the
+selection. Here the copper of what is selected in the PCB editor (tracks, arcs, vias, pads,
+zones, copper shapes; selecting a net selects them all) and of the highlighted nets
+(`` ` ``, Highlight Net) is drawn over the 3D board (`shell/kistudio_selection3d.cpp`):
+
+- in the 3D view's selection colour, on the outer layers just outside the board (over the
+  solder mask and the silk screen), on the inner layers in the middle of their copper;
+- solid where it can be seen, and at 30 % through what is in front of it, the parts and
+  the board, so that a net is followed under the components and on the inner layers as
+  in the PCB editor;
+- the shapes are worked out again only when the selection, the highlighted nets or the
+  board change; the PCB editor looks about seven times a second whether they did and has
+  the 3D view (in the PCB tab or the 3D Viewer) drawn again;
+- the OpenGL renderer only, through one hook in `render_3d_opengl.cpp`; the raytracer
+  renders as before.
 
 ## The board in 3D, in the PCB tab
 
@@ -686,6 +712,10 @@ Where the shell's starting point differs from KiCad's, the preference is set onc
 and can be changed back in KiCad's preferences; `kistudio_defaults.txt` in the settings
 folder records what has been applied.
 
+- KiCad's API server is on (Preferences > Plugins > Enable KiCad API) when the installer
+  was asked for it; it leaves `share\kicad\resources\kistudio\api-on-first-start.txt`.
+- The Python that IPC plugins run with is KiStudio's when the saved one no longer exists
+  (checked at every start, Windows).
 - The mouse wheel zooms about the pointer ("Center and warp cursor on zoom" off). KiCad's
   default centres the view on the pointer and moves the pointer to the centre of the
   canvas; where a program cannot move the pointer (Wayland, WSLg) every further step then
@@ -754,13 +784,38 @@ vcpkg and through it KiCad's dependencies, KiCad's sources and libraries). The p
   for it and return its exit code. `cmd\` is what the installer puts on the PATH, so
   that KiCad's commands are found without `bin\`, which also holds `python.exe` and the
   dependencies' DLLs, being on it;
+- `assemble-runtime.ps1` also completes Python as KiCad's own package has it: the two
+  programs `python -m venv` copies (`venvlauncher.exe`, `venvwlauncher.exe`; without them
+  plugins of the new kind cannot make their environment), and with pip the packages
+  KiCad's Python has (pip, wheel, requests, Pillow, six, packaging) plus `kicad-python`,
+  the client of KiCad's API. pip's own `pip.exe` has the build's Python written into it,
+  so `bin\Scripts` gets `pip.bat`/`pip3.bat` that start the Python next to them. It adds
+  `kistudio-cmd.bat` (KiCad's `kicad-cmd.bat`: a command prompt with kicad-cli, python
+  and pip of the installation) and the toolkit's translations;
+- the build has KiCad's translations (`KICAD_BUILD_I18N`, with vcpkg's gettext) and demo
+  projects (`KICAD_INSTALL_DEMOS`);
 - `kistudio.iss` is the installer (Inno Setup): for one user without administrator
-  rights or for all users; the program and KiCad's libraries; optionally the PATH, the
-  file types (`.kicad_pro`, `.kicad_sch`, `.kicad_pcb` open the workspace with their
-  project; "Open with" lists them as "KiStudio", through `FriendlyAppName`, apart from an
-  installed KiCad's programs) and a link (a junction, nothing is copied) to the 3D models of an installed
-  KiCad of the same series. The uninstaller removes the link itself and never what it
-  leads to.
+  rights or for all users. Its first page lists what is installed, with the versions of
+  the build (`install-contents.txt`, written by `build-windows.ps1`), and the Ready page
+  everything setup will do. Components: the program; KiCad's libraries; KiCad's 3D
+  models, **downloaded during setup** (the archive of the `kicad-packages3D` repository at
+  the release tag, 690 MB, unpacked by setup into `share\kicad\3dmodels`; 3.4 GB is too
+  much to pack); the demo projects; the translations. Tasks: the PATH; the file types
+  (`.kicad_pro`, `.kicad_sch`, `.kicad_pcb` open the workspace with their project; "Open
+  with" lists them as "KiStudio", through `FriendlyAppName`, apart from an installed
+  KiCad's programs); `KICAD_PYTHON`, `KICAD_CLI_PATH` and `KICAD_APP_PATH` for AI agents
+  and MCP servers; KiCad's API server; a link (a junction, nothing is copied) to the 3D
+  models of an installed KiCad of the same series instead of the download; Start menu
+  entries for the Command Prompt and KiCad's other programs. With KiCad installed, the
+  link is the default and the variables are not set, so that agents keep finding that
+  KiCad. Setup also makes the user's folders under `Documents\KiCad\<series>`, as KiCad
+  does when it starts. The uninstaller removes the link itself and never what it leads
+  to, the variables only when they name this installation, and never the user's folders.
+
+  MCP servers find KiStudio as follows: mixelpixx's KiCAD-MCP-Server through
+  `KICAD_PYTHON` (and the uninstall entry, whose name contains "KiCad"); lamaalrajih's
+  kicad-mcp through `KICAD_CLI_PATH` or `kicad-cli` on the PATH; tools that use KiCad's
+  API (kicad-python) through the API server, which has to be on.
 
 Windows starts `bin\kicad.exe`; the `kistudio` launcher script is for Linux sessions.
 The light or dark look follows Windows through KiCad's own handling of it. Settings are
@@ -804,8 +859,8 @@ in it, purging the package removes the empty directory too.
   enabled/checked states come from KiCad's own UI conditions.
 - Documents are opened and closed by KiCad's own actions and frames.
 
-Changes to upstream files are limited to twenty hooks, each one `#include` and one
-call inside `#ifdef KISTUDIO_UI` (177 added lines in all):
+Changes to upstream files are limited to twenty-one hooks, each one `#include` and one
+call inside `#ifdef KISTUDIO_UI` (186 added lines in all):
 
 1. `CMakeLists.txt`: the `KISTUDIO_UI` option and `add_subdirectory( kistudio )`.
 2. `pcbnew/pcb_edit_frame.cpp`: one include and one call to `KISTUDIO::AttachPcbEditor`.
@@ -835,6 +890,8 @@ call inside `#ifdef KISTUDIO_UI` (177 added lines in all):
     colours from the nets of the board, the colours of nets the board does not have
     are kept (a net coloured in the schematic before the board was updated). This one
     is a few lines in place, not a call.
+21. `3d-viewer/3d_rendering/opengl/render_3d_opengl.cpp`: one include and one call to
+    `KISTUDIO::DrawSelection3D`, after the models, before the grid.
 
 Configure with `-DKISTUDIO_UI=OFF` for a stock build.
 
