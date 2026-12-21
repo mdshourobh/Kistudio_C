@@ -1235,6 +1235,9 @@ void RIBBON::buildHomePage()
     {
         const RIBBON_CUSTOM_BUTTON& custom = m_customButtons[index];
 
+        if( !custom.onPageWithAction.empty() )
+            continue;
+
         if( !custom.afterAction.empty() && homeHasAction( custom.afterAction ) )
             continue;
 
@@ -1429,6 +1432,24 @@ void RIBBON::buildMenuPage( const wxString& aTitle, wxMenu* aMenu )
     // The IPC plugins' buttons go where KiCad keeps the command that reloads them.
     if( menuHasAction( aMenu, PLUGINS_RELOAD_ACTION ) )
         addPluginGroup( page );
+
+    // The shell's own buttons that asked for this page, grouped by name, at its end.
+    std::map<wxString, wxRibbonButtonBar*> customBars;
+
+    for( size_t index = 0; index < m_customButtons.size(); ++index )
+    {
+        const RIBBON_CUSTOM_BUTTON& custom = m_customButtons[index];
+
+        if( custom.onPageWithAction.empty() || !menuHasAction( aMenu, custom.onPageWithAction ) )
+            continue;
+
+        wxRibbonButtonBar*& bar = customBars[custom.group];
+
+        if( !bar )
+            bar = newGroup( page, custom.group );
+
+        addCustomButton( page, bar, index );
+    }
 }
 
 

@@ -1071,7 +1071,7 @@ index 257df0c689..e9e894a320 100644
      {
 diff --git a/kistudio/shell/kistudio_update.cpp b/kistudio/shell/kistudio_update.cpp
 new file mode 100644
-index 0000000000..fe1f12b1a5
+index 0000000000..9fddc372f7
 --- /dev/null
 +++ b/kistudio/shell/kistudio_update.cpp
 @@ -0,0 +1,869 @@
@@ -1472,7 +1472,7 @@ index 0000000000..fe1f12b1a5
 +    {
 +        Pgm().GetNotificationsManager().CreateOrUpdate(
 +                NOTIFICATION_KEY, wxString::Format( _( "KiStudio %s is available" ), aRelease.version ),
-+                _( "Click Update at the right end of the ribbon's tab row to install it." ),
++                _( "Help > Check for Updates (also in the About box) installs it." ),
 +                aRelease.page.IsEmpty() ? releasesPage() : aRelease.page );
 +    }
 +}
@@ -1946,7 +1946,7 @@ index 0000000000..fe1f12b1a5
 +}
 diff --git a/kistudio/shell/kistudio_update.h b/kistudio/shell/kistudio_update.h
 new file mode 100644
-index 0000000000..80d5cf8116
+index 0000000000..14b69d6777
 --- /dev/null
 +++ b/kistudio/shell/kistudio_update.h
 @@ -0,0 +1,52 @@
@@ -1983,8 +1983,8 @@ index 0000000000..80d5cf8116
 +/**
 + * Look in the background, once the program is up, whether the latest release on GitHub is
 + * newer than this KiStudio: at most once a day, unless switched off in the update dialog.
-+ * A newer release is announced in KiCad's notifications (the bell in the status bar), by
-+ * the Update button of the ribbon, and once per release by the update dialog.  Called for
++ * A newer release is announced in KiCad's notifications (the bell in the status bar) and
++ * once per release by the update dialog.  Called for
 + * the project manager, which lives as long as the program.
 + */
 +void CheckForUpdatesLater( wxWindow* aParent );
@@ -2229,15 +2229,21 @@ index 3326652b98..4b851bdafd 100644
      else if( aEvent.IsAction( &KICAD_MANAGER_ACTIONS::convertImage ) )
 diff --git a/kistudio/CHANGELOG.md b/kistudio/CHANGELOG.md
 new file mode 100644
-index 0000000000..6f2bb0228e
+index 0000000000..0f5ff4ad75
 --- /dev/null
 +++ b/kistudio/CHANGELOG.md
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,275 @@
 +# KiStudio changes
 +
 +The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux launcher,
 +the packages and the installers take it from there. Every delivered change raises it:
 +the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
++
++## 0.12.2
++
++All:
++- **Check for Updates** is on the Help page of the ribbon (its last group, KiStudio, next to
++  About) and in the About box, on KiStudio's line; it is no longer in the ribbon's tab row.
 +
 +## 0.12.1
 +
@@ -2831,10 +2837,10 @@ index 0000000000..c0a99684d5
 +endif()
 diff --git a/kistudio/README.md b/kistudio/README.md
 new file mode 100644
-index 0000000000..b059604b64
+index 0000000000..2234d8d5bc
 --- /dev/null
 +++ b/kistudio/README.md
-@@ -0,0 +1,1001 @@
+@@ -0,0 +1,1003 @@
 +# KiStudio shell
 +
 +A thin layer on top of stock KiCad that gives its programs a ribbon interface and presents
@@ -3087,8 +3093,9 @@ index 0000000000..b059604b64
 +KiStudio's releases are the releases of github.com/mdshourobh/Kistudio_C
 +(`shell/kistudio_update.cpp`):
 +
-+- **Update**, at the right end of the ribbon's tab row in every editor, asks GitHub for the
-+  latest release, compares its version with this one and shows its notes. "Download and
++- **Check for Updates**, on the Help page of every editor's ribbon (a KiStudio group at its
++  end, next to About) and in the About box on KiStudio's line, asks GitHub for the latest
++  release, compares its version with this one and shows its notes. "Download and
 +  Install" (Windows) downloads the installer of the release with a progress window and
 +  checks it: its size and its SHA-256 must be the ones GitHub gives for the file. KiStudio
 +  then closes as by its close button, asking about anything unsaved, and a small PowerShell
@@ -3099,8 +3106,7 @@ index 0000000000..b059604b64
 +  updated with the system's package manager; the dialog opens the release page.
 +- When KiStudio starts it looks by itself, 15 seconds later in the background, at most once
 +  in 20 hours (`kistudio_update.json` in the settings folder holds when, what was found and
-+  the choices). A newer release is announced by the button ("Update 0.12.1", shown as
-+  switched on), in KiCad's notifications (the bell in the status bar) and once by the
++  the choices). A newer release is announced in KiCad's notifications (the bell in the status bar) and once by the
 +  dialog; "Skip This Version" stops the dialog for that release, and the check box in the
 +  dialog switches the looking off.
 +- The release is found through GitHub's API; when the API refuses (it allows a few dozen
@@ -3114,6 +3120,9 @@ index 0000000000..b059604b64
 +
 +- Every page except Home is generated from the frame's menu bar; Home is a list of action
 +  names per program.
++- A shell's own button can also go on a generated page: `RIBBON_CUSTOM_BUTTON::
++  onPageWithAction` names an action, and the button goes on the page made from the menu
++  that holds it, in a group of its own at the end (Check for Updates on the Help page).
 +- A shell can add pages of its own, arranged by hand out of KiCad actions, for a job
 +  whose commands KiCad keeps in several menus (`RIBBON_PAGE`, `SHELL_OPTIONS::pages`).
 +  The PCB editor has one, **Fabrication**, described below.
@@ -3160,7 +3169,6 @@ index 0000000000..b059604b64
 +    command does and shows the choice: "3D View" is the board in 3D in place, for
 +    looking; "3D Edit" is KiCad's 3D viewer as a tab of its own, with its ribbon and
 +    its settings. A click changes it, and takes a 3D view that is open along;
-+  - **Update** looks for a newer KiStudio on GitHub (see "Updates from GitHub");
 +  - **Shortcuts** opens KiCad's Preferences on the Hotkeys page, where the keyboard
 +    shortcuts of every editor are listed, searched and changed (every frame). The
 +    ribbon shows the shortcuts KiCad has, so a change is on the buttons afterwards;
@@ -3838,11 +3846,11 @@ index 0000000000..b059604b64
 +desktop's light/dark setting while running; translations of the new strings.
 diff --git a/kistudio/VERSION.txt b/kistudio/VERSION.txt
 new file mode 100644
-index 0000000000..34a83616bb
+index 0000000000..26acbf080b
 --- /dev/null
 +++ b/kistudio/VERSION.txt
 @@ -0,0 +1 @@
-+0.12.1
++0.12.2
 diff --git a/kistudio/packaging/deb/build-deb.sh b/kistudio/packaging/deb/build-deb.sh
 new file mode 100755
 index 0000000000..3c0c9e2c1b
@@ -9990,10 +9998,10 @@ index 0000000000..ca3b10709d
 +exec "$kicad" "$@"
 diff --git a/kistudio/shell/kistudio_brand.h b/kistudio/shell/kistudio_brand.h
 new file mode 100644
-index 0000000000..be2de01adb
+index 0000000000..6ccaaee925
 --- /dev/null
 +++ b/kistudio/shell/kistudio_brand.h
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,282 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -10049,6 +10057,10 @@ index 0000000000..be2de01adb
 +
 +/// Where KiStudio's sources are kept.
 +#define KISTUDIO_PROJECT_URL "https://github.com/mdshourobh/Kistudio_C"
++
++/// The hidden window of a frame that opens the update dialog when the About box asks
++/// (kistudio_update.cpp is not part of the library the About box is in).
++#define KISTUDIO_UPDATE_AGENT "KiStudioUpdateAgent"
 +
 +namespace KISTUDIO
 +{
@@ -10136,6 +10148,32 @@ index 0000000000..be2de01adb
 +        line->Add( mail, 0, wxALIGN_CENTER_VERTICAL );
 +        line->Add( separator, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, gap );
 +        line->Add( project, 0, wxALIGN_CENTER_VERTICAL );
++
++        // Updates: the frame's agent shows the dialog over this box; without one (the
++        // stock interface) the releases are opened in the browser.
++        wxButton* updates = new wxButton( parent, wxID_ANY,
++                                          wxGetTranslation( wxS( "Check for Updates" ) ) );
++        updates->SetToolTip( wxGetTranslation( wxS( "Look on GitHub for a newer KiStudio, see "
++                                                    "what is new and install it" ) ) );
++        updates->Bind( wxEVT_BUTTON,
++                       [aDialog]( wxCommandEvent& )
++                       {
++                           wxWindow* frame = aDialog ? wxGetTopLevelParent( aDialog->GetParent() ) : nullptr;
++                           wxWindow* agent = frame ? wxWindow::FindWindowByName( wxS( KISTUDIO_UPDATE_AGENT ), frame )
++                                                   : nullptr;
++
++                           if( agent )
++                           {
++                               wxCommandEvent ask( wxEVT_BUTTON, wxID_ANY );
++                               ask.SetEventObject( aDialog );
++                               agent->GetEventHandler()->ProcessEvent( ask );
++                           }
++                           else
++                           {
++                               wxLaunchDefaultBrowser( wxS( KISTUDIO_PROJECT_URL "/releases/latest" ) );
++                           }
++                       } );
++        line->Add( updates, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap * 3 );
 +
 +        int          flags = wxALL;
 +        int          border = 0;
@@ -15425,10 +15463,10 @@ index 0000000000..5545ffc169
 +#endif // KISTUDIO_INPUT_H
 diff --git a/kistudio/shell/kistudio_ribbon.cpp b/kistudio/shell/kistudio_ribbon.cpp
 new file mode 100644
-index 0000000000..bc247f36c5
+index 0000000000..fdd6036e09
 --- /dev/null
 +++ b/kistudio/shell/kistudio_ribbon.cpp
-@@ -0,0 +1,1942 @@
+@@ -0,0 +1,1963 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -16666,6 +16704,9 @@ index 0000000000..bc247f36c5
 +    {
 +        const RIBBON_CUSTOM_BUTTON& custom = m_customButtons[index];
 +
++        if( !custom.onPageWithAction.empty() )
++            continue;
++
 +        if( !custom.afterAction.empty() && homeHasAction( custom.afterAction ) )
 +            continue;
 +
@@ -16860,6 +16901,24 @@ index 0000000000..bc247f36c5
 +    // The IPC plugins' buttons go where KiCad keeps the command that reloads them.
 +    if( menuHasAction( aMenu, PLUGINS_RELOAD_ACTION ) )
 +        addPluginGroup( page );
++
++    // The shell's own buttons that asked for this page, grouped by name, at its end.
++    std::map<wxString, wxRibbonButtonBar*> customBars;
++
++    for( size_t index = 0; index < m_customButtons.size(); ++index )
++    {
++        const RIBBON_CUSTOM_BUTTON& custom = m_customButtons[index];
++
++        if( custom.onPageWithAction.empty() || !menuHasAction( aMenu, custom.onPageWithAction ) )
++            continue;
++
++        wxRibbonButtonBar*& bar = customBars[custom.group];
++
++        if( !bar )
++            bar = newGroup( page, custom.group );
++
++        addCustomButton( page, bar, index );
++    }
 +}
 +
 +
@@ -17373,10 +17432,10 @@ index 0000000000..bc247f36c5
 +}
 diff --git a/kistudio/shell/kistudio_ribbon.h b/kistudio/shell/kistudio_ribbon.h
 new file mode 100644
-index 0000000000..ff5ab27ccd
+index 0000000000..130a5ef078
 --- /dev/null
 +++ b/kistudio/shell/kistudio_ribbon.h
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,281 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -17472,6 +17531,11 @@ index 0000000000..ff5ab27ccd
 +    /// not have that action, the button is in a group of its own named \a group, at the
 +    /// start of the page.
 +    std::string           afterAction;
++
++    /// Optional: the registry name of an action; the button then goes on the page made
++    /// from the menu that holds that action ("common.SuiteControl.about": the Help page),
++    /// in a group named \a group at the end of the page, instead of on the Home page.
++    std::string           onPageWithAction;
 +};
 +
 +
@@ -20382,10 +20446,10 @@ index 0000000000..6bb004e7f2
 +#endif // KISTUDIO_VIEW3D_H
 diff --git a/kistudio/shell/kistudio_workspace.cpp b/kistudio/shell/kistudio_workspace.cpp
 new file mode 100644
-index 0000000000..5327989ddd
+index 0000000000..79f161f6cb
 --- /dev/null
 +++ b/kistudio/shell/kistudio_workspace.cpp
-@@ -0,0 +1,6180 @@
+@@ -0,0 +1,6191 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -20412,6 +20476,8 @@ index 0000000000..5327989ddd
 +#include "shell/kistudio_input.h"
 +#include "shell/kistudio_theme.h"
 +#include "shell/kistudio_update.h"
++
++#include <kistudio_version.h>
 +#include "shell/kistudio_view3d.h"
 +
 +#include <config.h>
@@ -25796,24 +25862,6 @@ index 0000000000..5327989ddd
 +            };
 +    aRibbon->AddQuickButton( shortcuts );
 +
-+    // KiStudio's releases on GitHub: shows the newer version when there is one.
-+    RIBBON_QUICK_BUTTON update;
-+    update.icon = BITMAPS::reload;
-+    update.label = []()
-+                   {
-+                       const wxString available = AvailableUpdate();
-+                       return available.IsEmpty() ? _( "Update" )
-+                                                  : wxString::Format( _( "Update %s" ), available );
-+                   };
-+    update.tooltip = _( "Look on GitHub for a newer KiStudio, see what is new and install it" );
-+    update.isActive = []() { return !AvailableUpdate().IsEmpty(); };
-+    update.onClick = [aFrame]()
-+                     {
-+                         // Once the click is over: the dialog waits for the user.
-+                         aFrame->CallAfter( [aFrame]() { ShowUpdates( aFrame ); } );
-+                     };
-+    aRibbon->AddQuickButton( update );
-+
 +    // One workspace window over side-by-side monitors, as one wide screen.  Last, at the
 +    // right end of the row, below the window's own buttons.
 +    auto addSpanButton = [&]()
@@ -26040,6 +26088,33 @@ index 0000000000..5327989ddd
 +
 +    for( const RIBBON_CUSTOM_BUTTON& button : aOptions.customButtons )
 +        ribbon->AddCustomButton( button );
++
++    // KiStudio's updates from GitHub: on the Help page, with About, and in the About box
++    // (which asks the agent window, kistudio_brand.h).
++    RIBBON_CUSTOM_BUTTON updates;
++    updates.group = wxS( "KiStudio" );
++    updates.label = _( "Check for Updates" );
++    updates.help = wxString::Format( _( "Look on GitHub for a newer KiStudio than this one (%s), see "
++                                        "what is new and install it" ),
++                                     wxS( KISTUDIO_VERSION ) );
++    updates.icon = BITMAPS::reload;
++    updates.onPageWithAction = "common.SuiteControl.about"; // the Help page
++    updates.onClick = [aFrame]()
++                      {
++                          // Once the click is over: the dialog waits for the user.
++                          aFrame->CallAfter( [aFrame]() { ShowUpdates( aFrame ); } );
++                      };
++    ribbon->AddCustomButton( updates );
++
++    wxWindow* updateAgent = new wxWindow( aFrame, wxID_ANY, wxDefaultPosition, wxSize( 0, 0 ) );
++    updateAgent->Hide();
++    updateAgent->SetName( wxS( KISTUDIO_UPDATE_AGENT ) );
++    updateAgent->Bind( wxEVT_BUTTON,
++                       []( wxCommandEvent& aEvent )
++                       {
++                           // Over the About box that asked, which is modal.
++                           ShowUpdates( dynamic_cast<wxWindow*>( aEvent.GetEventObject() ) );
++                       } );
 +
 +    ribbon->SetHomeGroups( aOptions.homeGroups );
 +

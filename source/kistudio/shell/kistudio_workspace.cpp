@@ -24,6 +24,8 @@
 #include "shell/kistudio_input.h"
 #include "shell/kistudio_theme.h"
 #include "shell/kistudio_update.h"
+
+#include <kistudio_version.h>
 #include "shell/kistudio_view3d.h"
 
 #include <config.h>
@@ -5408,24 +5410,6 @@ void addQuickButtons( RIBBON* aRibbon, EDA_BASE_FRAME* aFrame, DOCUMENT aDocumen
             };
     aRibbon->AddQuickButton( shortcuts );
 
-    // KiStudio's releases on GitHub: shows the newer version when there is one.
-    RIBBON_QUICK_BUTTON update;
-    update.icon = BITMAPS::reload;
-    update.label = []()
-                   {
-                       const wxString available = AvailableUpdate();
-                       return available.IsEmpty() ? _( "Update" )
-                                                  : wxString::Format( _( "Update %s" ), available );
-                   };
-    update.tooltip = _( "Look on GitHub for a newer KiStudio, see what is new and install it" );
-    update.isActive = []() { return !AvailableUpdate().IsEmpty(); };
-    update.onClick = [aFrame]()
-                     {
-                         // Once the click is over: the dialog waits for the user.
-                         aFrame->CallAfter( [aFrame]() { ShowUpdates( aFrame ); } );
-                     };
-    aRibbon->AddQuickButton( update );
-
     // One workspace window over side-by-side monitors, as one wide screen.  Last, at the
     // right end of the row, below the window's own buttons.
     auto addSpanButton = [&]()
@@ -5652,6 +5636,33 @@ RIBBON* KISTUDIO::AttachShell( EDA_BASE_FRAME* aFrame, wxAuiManager& aAuiManager
 
     for( const RIBBON_CUSTOM_BUTTON& button : aOptions.customButtons )
         ribbon->AddCustomButton( button );
+
+    // KiStudio's updates from GitHub: on the Help page, with About, and in the About box
+    // (which asks the agent window, kistudio_brand.h).
+    RIBBON_CUSTOM_BUTTON updates;
+    updates.group = wxS( "KiStudio" );
+    updates.label = _( "Check for Updates" );
+    updates.help = wxString::Format( _( "Look on GitHub for a newer KiStudio than this one (%s), see "
+                                        "what is new and install it" ),
+                                     wxS( KISTUDIO_VERSION ) );
+    updates.icon = BITMAPS::reload;
+    updates.onPageWithAction = "common.SuiteControl.about"; // the Help page
+    updates.onClick = [aFrame]()
+                      {
+                          // Once the click is over: the dialog waits for the user.
+                          aFrame->CallAfter( [aFrame]() { ShowUpdates( aFrame ); } );
+                      };
+    ribbon->AddCustomButton( updates );
+
+    wxWindow* updateAgent = new wxWindow( aFrame, wxID_ANY, wxDefaultPosition, wxSize( 0, 0 ) );
+    updateAgent->Hide();
+    updateAgent->SetName( wxS( KISTUDIO_UPDATE_AGENT ) );
+    updateAgent->Bind( wxEVT_BUTTON,
+                       []( wxCommandEvent& aEvent )
+                       {
+                           // Over the About box that asked, which is modal.
+                           ShowUpdates( dynamic_cast<wxWindow*>( aEvent.GetEventObject() ) );
+                       } );
 
     ribbon->SetHomeGroups( aOptions.homeGroups );
 

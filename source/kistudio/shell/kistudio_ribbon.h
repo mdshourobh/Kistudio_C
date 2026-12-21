@@ -93,6 +93,11 @@ struct RIBBON_CUSTOM_BUTTON
     /// not have that action, the button is in a group of its own named \a group, at the
     /// start of the page.
     std::string           afterAction;
+
+    /// Optional: the registry name of an action; the button then goes on the page made
+    /// from the menu that holds that action ("common.SuiteControl.about": the Help page),
+    /// in a group named \a group at the end of the page, instead of on the Home page.
+    std::string           onPageWithAction;
 };
 
 

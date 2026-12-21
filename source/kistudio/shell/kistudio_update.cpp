@@ -395,7 +395,7 @@ void announce( const RELEASE& aRelease )
     {
         Pgm().GetNotificationsManager().CreateOrUpdate(
                 NOTIFICATION_KEY, wxString::Format( _( "KiStudio %s is available" ), aRelease.version ),
-                _( "Click Update at the right end of the ribbon's tab row to install it." ),
+                _( "Help > Check for Updates (also in the About box) installs it." ),
                 aRelease.page.IsEmpty() ? releasesPage() : aRelease.page );
     }
 }

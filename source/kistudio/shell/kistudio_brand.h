@@ -54,6 +54,10 @@
 /// Where KiStudio's sources are kept.
 #define KISTUDIO_PROJECT_URL "https://github.com/mdshourobh/Kistudio_C"
 
+/// The hidden window of a frame that opens the update dialog when the About box asks
+/// (kistudio_update.cpp is not part of the library the About box is in).
+#define KISTUDIO_UPDATE_AGENT "KiStudioUpdateAgent"
+
 namespace KISTUDIO
 {
 /// False when the environment variable KISTUDIO_UI=0 asks for the stock interface.
@@ -140,6 +144,32 @@ inline void BrandAbout( wxTopLevelWindow* aDialog, wxStaticText* aHeading, wxSta
         line->Add( mail, 0, wxALIGN_CENTER_VERTICAL );
         line->Add( separator, 0, wxALIGN_CENTER_VERTICAL | wxLEFT | wxRIGHT, gap );
         line->Add( project, 0, wxALIGN_CENTER_VERTICAL );
+
+        // Updates: the frame's agent shows the dialog over this box; without one (the
+        // stock interface) the releases are opened in the browser.
+        wxButton* updates = new wxButton( parent, wxID_ANY,
+                                          wxGetTranslation( wxS( "Check for Updates" ) ) );
+        updates->SetToolTip( wxGetTranslation( wxS( "Look on GitHub for a newer KiStudio, see "
+                                                    "what is new and install it" ) ) );
+        updates->Bind( wxEVT_BUTTON,
+                       [aDialog]( wxCommandEvent& )
+                       {
+                           wxWindow* frame = aDialog ? wxGetTopLevelParent( aDialog->GetParent() ) : nullptr;
+                           wxWindow* agent = frame ? wxWindow::FindWindowByName( wxS( KISTUDIO_UPDATE_AGENT ), frame )
+                                                   : nullptr;
+
+                           if( agent )
+                           {
+                               wxCommandEvent ask( wxEVT_BUTTON, wxID_ANY );
+                               ask.SetEventObject( aDialog );
+                               agent->GetEventHandler()->ProcessEvent( ask );
+                           }
+                           else
+                           {
+                               wxLaunchDefaultBrowser( wxS( KISTUDIO_PROJECT_URL "/releases/latest" ) );
+                           }
+                       } );
+        line->Add( updates, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, gap * 3 );
 
         int          flags = wxALL;
         int          border = 0;

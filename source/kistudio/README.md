@@ -250,8 +250,9 @@ What is different on Windows:
 KiStudio's releases are the releases of github.com/mdshourobh/Kistudio_C
 (`shell/kistudio_update.cpp`):
 
-- **Update**, at the right end of the ribbon's tab row in every editor, asks GitHub for the
-  latest release, compares its version with this one and shows its notes. "Download and
+- **Check for Updates**, on the Help page of every editor's ribbon (a KiStudio group at its
+  end, next to About) and in the About box on KiStudio's line, asks GitHub for the latest
+  release, compares its version with this one and shows its notes. "Download and
   Install" (Windows) downloads the installer of the release with a progress window and
   checks it: its size and its SHA-256 must be the ones GitHub gives for the file. KiStudio
   then closes as by its close button, asking about anything unsaved, and a small PowerShell
@@ -262,8 +263,7 @@ KiStudio's releases are the releases of github.com/mdshourobh/Kistudio_C
   updated with the system's package manager; the dialog opens the release page.
 - When KiStudio starts it looks by itself, 15 seconds later in the background, at most once
   in 20 hours (`kistudio_update.json` in the settings folder holds when, what was found and
-  the choices). A newer release is announced by the button ("Update 0.12.1", shown as
-  switched on), in KiCad's notifications (the bell in the status bar) and once by the
+  the choices). A newer release is announced in KiCad's notifications (the bell in the status bar) and once by the
   dialog; "Skip This Version" stops the dialog for that release, and the check box in the
   dialog switches the looking off.
 - The release is found through GitHub's API; when the API refuses (it allows a few dozen
@@ -277,6 +277,9 @@ KiStudio's releases are the releases of github.com/mdshourobh/Kistudio_C
 
 - Every page except Home is generated from the frame's menu bar; Home is a list of action
   names per program.
+- A shell's own button can also go on a generated page: `RIBBON_CUSTOM_BUTTON::
+  onPageWithAction` names an action, and the button goes on the page made from the menu
+  that holds it, in a group of its own at the end (Check for Updates on the Help page).
 - A shell can add pages of its own, arranged by hand out of KiCad actions, for a job
   whose commands KiCad keeps in several menus (`RIBBON_PAGE`, `SHELL_OPTIONS::pages`).
   The PCB editor has one, **Fabrication**, described below.
@@ -323,7 +326,6 @@ KiStudio's releases are the releases of github.com/mdshourobh/Kistudio_C
     command does and shows the choice: "3D View" is the board in 3D in place, for
     looking; "3D Edit" is KiCad's 3D viewer as a tab of its own, with its ribbon and
     its settings. A click changes it, and takes a 3D view that is open along;
-  - **Update** looks for a newer KiStudio on GitHub (see "Updates from GitHub");
   - **Shortcuts** opens KiCad's Preferences on the Hotkeys page, where the keyboard
     shortcuts of every editor are listed, searched and changed (every frame). The
     ribbon shows the shortcuts KiCad has, so a change is on the buttons afterwards;

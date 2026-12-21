@@ -4,6 +4,12 @@ The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux 
 the packages and the installers take it from there. Every delivered change raises it:
 the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
 
+## 0.12.2
+
+All:
+- **Check for Updates** is on the Help page of the ribbon (its last group, KiStudio, next to
+  About) and in the About box, on KiStudio's line; it is no longer in the ribbon's tab row.
+
 ## 0.12.1
 
 All:

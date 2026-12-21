@@ -31,8 +31,8 @@ inline const char* const RELEASES_PROJECT = "mdshourobh/Kistudio_C";
 /**
  * Look in the background, once the program is up, whether the latest release on GitHub is
  * newer than this KiStudio: at most once a day, unless switched off in the update dialog.
- * A newer release is announced in KiCad's notifications (the bell in the status bar), by
- * the Update button of the ribbon, and once per release by the update dialog.  Called for
+ * A newer release is announced in KiCad's notifications (the bell in the status bar) and
+ * once per release by the update dialog.  Called for
  * the project manager, which lives as long as the program.
  */
 void CheckForUpdatesLater( wxWindow* aParent );
