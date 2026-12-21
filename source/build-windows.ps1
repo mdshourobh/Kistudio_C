@@ -166,6 +166,9 @@ $arguments = @(
     "-DSWIG_EXECUTABLE=$($swig -replace '\\', '/')",
     "-DKICAD_VERSION_EXTRA=kistudio-$kistudioVersion",
     "-DKICAD_BUILD_QA_TESTS=OFF", "-DKICAD_INSTALL_DEMOS=ON",
+    # KiCad's own update check announces stock KiCad releases; KiStudio looks at its own
+    # releases on GitHub (kistudio/shell/kistudio_update.cpp).
+    "-DKICAD_UPDATE_CHECK=OFF",
     # KiCad's translations, made with the gettext tools vcpkg builds.
     "-DKICAD_BUILD_I18N=ON",
     "-DGETTEXT_MSGFMT_EXECUTABLE=$($Work -replace '\\', '/')/build/vcpkg_installed/$triplet/tools/gettext/bin/msgfmt.exe",

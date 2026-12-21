@@ -171,6 +171,8 @@ Root: HKA; Subkey: "Software\Classes\.kicad_pcb\OpenWithProgids"; ValueType: str
 ; The 3D models of the KiCad that is installed, through a link: nothing is copied.
 Filename: "{cmd}"; Parameters: "/c mklink /J ""{app}\share\kicad\3dmodels"" ""{code:StockModelsDir}"""; Flags: runhidden; Tasks: models; Check: ModelsLinkWanted
 Filename: "{app}\bin\kicad.exe"; Description: "Start KiStudio"; Flags: nowait postinstall skipifsilent
+; After an update started from KiStudio (/RELAUNCH=1): KiStudio again, as the user who started it.
+Filename: "{app}\bin\kicad.exe"; Flags: nowait runasoriginaluser; Check: RelaunchWanted
 
 [UninstallRun]
 ; Only the link is removed (rmdir without /s never looks inside it).
@@ -301,6 +303,12 @@ begin
 
   if Changed <> Path then
     RegWriteExpandStringValue(RootKey, SubKey, 'Path', Changed);
+end;
+
+{ Started by KiStudio's updater, which asks for KiStudio to be started again. }
+function RelaunchWanted(): Boolean;
+begin
+  Result := ExpandConstant('{param:relaunch|0}') = '1';
 end;
 
 { --- 3D models ------------------------------------------------------------------------------ }

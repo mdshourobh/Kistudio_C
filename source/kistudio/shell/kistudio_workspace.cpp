@@ -23,6 +23,7 @@
 #include "shell/kistudio_embed.h"
 #include "shell/kistudio_input.h"
 #include "shell/kistudio_theme.h"
+#include "shell/kistudio_update.h"
 #include "shell/kistudio_view3d.h"
 
 #include <config.h>
@@ -5407,6 +5408,24 @@ void addQuickButtons( RIBBON* aRibbon, EDA_BASE_FRAME* aFrame, DOCUMENT aDocumen
             };
     aRibbon->AddQuickButton( shortcuts );
 
+    // KiStudio's releases on GitHub: shows the newer version when there is one.
+    RIBBON_QUICK_BUTTON update;
+    update.icon = BITMAPS::reload;
+    update.label = []()
+                   {
+                       const wxString available = AvailableUpdate();
+                       return available.IsEmpty() ? _( "Update" )
+                                                  : wxString::Format( _( "Update %s" ), available );
+                   };
+    update.tooltip = _( "Look on GitHub for a newer KiStudio, see what is new and install it" );
+    update.isActive = []() { return !AvailableUpdate().IsEmpty(); };
+    update.onClick = [aFrame]()
+                     {
+                         // Once the click is over: the dialog waits for the user.
+                         aFrame->CallAfter( [aFrame]() { ShowUpdates( aFrame ); } );
+                     };
+    aRibbon->AddQuickButton( update );
+
     // One workspace window over side-by-side monitors, as one wide screen.  Last, at the
     // right end of the row, below the window's own buttons.
     auto addSpanButton = [&]()
@@ -5927,6 +5946,10 @@ void KISTUDIO::AttachProjectManager( EDA_BASE_FRAME* aFrame, wxAuiManager& aAuiM
     // once the program is up.  KiCad reads its command line after creating this frame.
     if( ShellEnabled() )
         new PENDING_FILE_OPENER( aFrame );
+
+    // A newer KiStudio on GitHub is looked for once the program is up (at most daily).
+    if( ShellEnabled() )
+        CheckForUpdatesLater( aFrame );
 }
 
 

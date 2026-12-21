@@ -4,6 +4,26 @@ The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux 
 the packages and the installers take it from there. Every delivered change raises it:
 the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
 
+## 0.12.1
+
+All:
+- The first look for updates no longer shows an error box about `kistudio_update.json`
+  (the file does not exist before the first look).
+
+## 0.12.0
+
+All:
+- **Updates from GitHub.** An **Update** button at the right end of the ribbon's tab row
+  looks at the latest release of github.com/mdshourobh/Kistudio_C, shows its version and
+  notes, and on Windows downloads the installer, checks it against the size and SHA-256
+  GitHub gives, and installs it: KiStudio closes (asking about anything unsaved), setup runs
+  and KiStudio starts again; or the update waits until KiStudio is closed. Once a day, when
+  KiStudio starts, it looks by itself (can be switched off in the dialog); a newer release is
+  then announced by the button ("Update 0.12.1"), in KiCad's notifications, and once by the
+  dialog ("Skip This Version" stops that for the release).
+- KiCad's own update check is no longer built in: it announces stock KiCad releases, which
+  are not KiStudio.
+
 ## 0.11.1
 
 3D view:

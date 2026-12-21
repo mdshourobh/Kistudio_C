@@ -36,6 +36,7 @@ add_library( kistudio_shell STATIC
     shell/kistudio_ribbon.cpp
     shell/kistudio_search.cpp
     shell/kistudio_theme.cpp
+    shell/kistudio_update.cpp
     shell/kistudio_view3d.cpp
     shell/kistudio_workspace.cpp
     )
