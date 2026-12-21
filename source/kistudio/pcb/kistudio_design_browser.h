@@ -32,6 +32,8 @@ class PCB_EDIT_FRAME;
 class TOOL_ACTION;
 class wxChoice;
 class wxSearchCtrl;
+class wxSlider;
+class wxStaticText;
 
 namespace KISTUDIO
 {
@@ -106,6 +108,15 @@ private:
 
     void runAction( const TOOL_ACTION& aAction );
 
+    /// Dim everything on the board that is not selected (true), or stop doing so.
+    void setFocus( bool aFocus );
+
+    /// A number for the editor's selection as it is now.
+    size_t selectionSignature() const;
+
+    /// How much the rest is dimmed, from the slider: KiCad's highlight factor.
+    void onContrast( wxCommandEvent& aEvent );
+
     /// Watch the board the frame has now; a new board replaces the one watched before.
     void followBoard();
 
@@ -114,6 +125,10 @@ private:
     wxChoice*       m_view;
     wxSearchCtrl*   m_filter;
     wxTreeCtrl*     m_tree;
+    wxSlider*       m_contrast;       ///< how much the rest is dimmed, in percent
+    wxStaticText*   m_contrastValue;
+    bool            m_focused;        ///< the rest of the board is dimmed for this panel
+    size_t          m_focusSelection; ///< the selection it was dimmed for
     wxTimer         m_pollTimer;
     bool            m_dirty;
     bool            m_updating;

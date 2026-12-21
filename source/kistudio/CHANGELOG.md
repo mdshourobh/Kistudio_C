@@ -4,6 +4,36 @@ The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux 
 the packages and the installers take it from there. Every delivered change raises it:
 the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
 
+## 0.11.1
+
+3D view:
+- The selection and the highlighted nets are drawn in the colour of the board's copper (a
+  little brighter than the copper around them) instead of the green selection colour: it
+  is copper that is shown, also where it is seen through the board.
+
+## 0.11.0
+
+PCB editor:
+- **What is chosen in the Design panel stands out.** While items chosen in the Design panel
+  are the selection, the rest of the board is dimmed (KiCad's net highlighting, with no net
+  highlighted). A new **Dim the rest** slider at the top of the panel sets how much, 0 to
+  90 %; it is KiCad's own highlight factor, so it sets the dimming of highlighted nets (Net
+  Inspector, Highlight Net) too, and it is kept with KiCad's settings. Selecting something
+  else in the editor ends the dimming.
+- **Shortcuts for the layer tabs**: `[` and `]` make the previous or next layer active (all
+  layers, as the arrows of the strip; KiCad's `+` and `-` go through the copper layers),
+  `Alt+[` and `Alt+]` step the opacity of the other layers down and up (`H` still cycles
+  normal, dimmed, hidden). They are KiCad actions: listed and changeable in
+  Preferences > Hotkeys, and named in the tooltips of the strip.
+- **Stackup** button on the layer tabs: opens Board Setup on Physical Stackup, KiCad's layer
+  stack manager (copper layers, thicknesses, materials; the layers' names and which are in use
+  are on Board Editor Layers next to it).
+
+All editors:
+- The command search lists every command that matches, not only the first ten: the list
+  shows twelve at a time and scrolls with the mouse wheel (over the list or the search box),
+  the arrow keys, Page Up and Page Down.
+
 ## 0.10.0
 
 PCB editor and 3D view:

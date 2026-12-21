@@ -612,10 +612,10 @@ index 0000000000..bc03aa3102
 +exit /B 0
 diff --git a/kistudio/shell/kistudio_selection3d.cpp b/kistudio/shell/kistudio_selection3d.cpp
 new file mode 100644
-index 0000000000..ccfbd1c387
+index 0000000000..1407b10729
 --- /dev/null
 +++ b/kistudio/shell/kistudio_selection3d.cpp
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,370 @@
 +/*
 + * KiStudio shell for KiCad: what is selected in the PCB editor, shown in the 3D view.
 + *
@@ -665,6 +665,9 @@ index 0000000000..ccfbd1c387
 +
 +/// Opacity of the selection where it can be seen.
 +const float SEEN_ALPHA = 0.85f;
++
++/// How much brighter than the board's copper the selection is drawn (0 the same, 1 white).
++const double COPPER_LIFT = 0.30;
 +
 +
 +/// The triangles of the selection on one copper layer, in 3D units.
@@ -936,8 +939,12 @@ index 0000000000..ccfbd1c387
 +    if( shown.layers.empty() )
 +        return;
 +
-+    const KIGFX::COLOR4D color = aAdapter.m_Cfg ? aAdapter.m_Cfg->m_Render.opengl_selection_color
-+                                                : KIGFX::COLOR4D( 0.0, 1.0, 0.0, 1.0 );
++    // In the colour of the board's copper, which is what it is, a little brighter than the
++    // copper around it so that it stands out from it.
++    const SFVEC4F&       copper = aAdapter.m_CopperColor;
++    const KIGFX::COLOR4D color( std::min( 1.0, copper.r + ( 1.0 - copper.r ) * COPPER_LIFT ),
++                                std::min( 1.0, copper.g + ( 1.0 - copper.g ) * COPPER_LIFT ),
++                                std::min( 1.0, copper.b + ( 1.0 - copper.b ) * COPPER_LIFT ), 1.0 );
 +
 +    glPushAttrib( GL_ALL_ATTRIB_BITS );
 +    glPushClientAttrib( GL_CLIENT_VERTEX_ARRAY_BIT );
@@ -981,7 +988,7 @@ index 0000000000..ccfbd1c387
 +}
 diff --git a/kistudio/shell/kistudio_selection3d.h b/kistudio/shell/kistudio_selection3d.h
 new file mode 100644
-index 0000000000..5ea94afa5d
+index 0000000000..3201943fd4
 --- /dev/null
 +++ b/kistudio/shell/kistudio_selection3d.h
 @@ -0,0 +1,50 @@
@@ -1016,8 +1023,8 @@ index 0000000000..5ea94afa5d
 +
 +/**
 + * Draw over the 3D board the copper of what is selected in the PCB editor (tracks, arcs,
-+ * vias, pads, zones, copper shapes) and of the nets highlighted there, in the 3D view's
-+ * selection colour: solid where it can be seen, and faintly through the parts and the
++ * vias, pads, zones, copper shapes) and of the nets highlighted there, in the colour of the
++ * board's copper, a little brighter: solid where it can be seen, and faintly through the parts and the
 + * board, so that a net can be followed under the components as it is in the PCB editor.
 + *
 + * KiCad's 3D view shows a selected footprint by tinting its model, and nothing else of the
@@ -1289,15 +1296,45 @@ index 3326652b98..4b851bdafd 100644
      else if( aEvent.IsAction( &KICAD_MANAGER_ACTIONS::convertImage ) )
 diff --git a/kistudio/CHANGELOG.md b/kistudio/CHANGELOG.md
 new file mode 100644
-index 0000000000..cee8e0ae9f
+index 0000000000..d6911eece7
 --- /dev/null
 +++ b/kistudio/CHANGELOG.md
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,249 @@
 +# KiStudio changes
 +
 +The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux launcher,
 +the packages and the installers take it from there. Every delivered change raises it:
 +the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
++
++## 0.11.1
++
++3D view:
++- The selection and the highlighted nets are drawn in the colour of the board's copper (a
++  little brighter than the copper around them) instead of the green selection colour: it
++  is copper that is shown, also where it is seen through the board.
++
++## 0.11.0
++
++PCB editor:
++- **What is chosen in the Design panel stands out.** While items chosen in the Design panel
++  are the selection, the rest of the board is dimmed (KiCad's net highlighting, with no net
++  highlighted). A new **Dim the rest** slider at the top of the panel sets how much, 0 to
++  90 %; it is KiCad's own highlight factor, so it sets the dimming of highlighted nets (Net
++  Inspector, Highlight Net) too, and it is kept with KiCad's settings. Selecting something
++  else in the editor ends the dimming.
++- **Shortcuts for the layer tabs**: `[` and `]` make the previous or next layer active (all
++  layers, as the arrows of the strip; KiCad's `+` and `-` go through the copper layers),
++  `Alt+[` and `Alt+]` step the opacity of the other layers down and up (`H` still cycles
++  normal, dimmed, hidden). They are KiCad actions: listed and changeable in
++  Preferences > Hotkeys, and named in the tooltips of the strip.
++- **Stackup** button on the layer tabs: opens Board Setup on Physical Stackup, KiCad's layer
++  stack manager (copper layers, thicknesses, materials; the layers' names and which are in use
++  are on Board Editor Layers next to it).
++
++All editors:
++- The command search lists every command that matches, not only the first ten: the list
++  shows twelve at a time and scrolls with the mouse wheel (over the list or the search box),
++  the arrow keys, Page Up and Page Down.
 +
 +## 0.10.0
 +
@@ -1840,10 +1877,10 @@ index 0000000000..1aea820c34
 +endif()
 diff --git a/kistudio/README.md b/kistudio/README.md
 new file mode 100644
-index 0000000000..581d37e0fb
+index 0000000000..a65c775ec9
 --- /dev/null
 +++ b/kistudio/README.md
-@@ -0,0 +1,954 @@
+@@ -0,0 +1,972 @@
 +# KiStudio shell
 +
 +A thin layer on top of stock KiCad that gives its programs a ribbon interface and presents
@@ -2125,6 +2162,9 @@ index 0000000000..581d37e0fb
 +  KiCad's menus is found, in the current language and with the current shortcuts.
 +  A command that has buttons on several pages is listed once; it is shown on the page
 +  that is open if it has a button there, otherwise where KiCad's menus have it.
++  Every match is listed, the best first; twelve rows are shown at a time and the list
++  scrolls with the mouse wheel (over the list or over the search box), the arrow keys,
++  Page Up and Page Down.
 +- Quick buttons sit at the right end of the tab row, after the search box:
 +  - **>_** opens a command shell in the project's folder, with `kicad-cli` and the other
 +    KiCad programs on its PATH and the library settings this KiCad runs with (what "KiCad
@@ -2328,7 +2368,9 @@ index 0000000000..581d37e0fb
 +zones, copper shapes; selecting a net selects them all) and of the highlighted nets
 +(`` ` ``, Highlight Net) is drawn over the 3D board (`shell/kistudio_selection3d.cpp`):
 +
-+- in the 3D view's selection colour, on the outer layers just outside the board (over the
++- in the colour of the board's copper (the 3D view's copper colour, 30 % of the way to
++  white so that it stands out from the copper around it), on the outer layers just
++  outside the board (over the
 +  solder mask and the silk screen), on the inner layers in the middle of their copper;
 +- solid where it can be seen, and at 30 % through what is in front of it, the parts and
 +  the board, so that a net is followed under the components and on the inner layers as
@@ -2432,6 +2474,14 @@ index 0000000000..581d37e0fb
 +selection made on the canvas. The **Design Panel** button of the Home page (View) shows and
 +hides the panel.
 +
++
++While items chosen in the panel are the editor's selection, the rest of the board is
++dimmed so that they stand out: KiCad's net highlighting is switched on for a net that does
++not exist, and KiCad dims whatever is neither selected nor highlighted. **Dim the rest**, a
++slider at the top of the panel, sets how much (0 to 90 %; 0 switches it off). It is
++KiCad's own highlight factor (`graphics.highlight_factor` of the PCB editor's settings),
++so it sets the dimming of highlighted nets too (Net Inspector, Highlight Net). A selection
++made otherwise ends the dimming; nets highlighted by KiCad are left alone.
 +## Layer tabs, Inspector and side panels
 +
 +- The strip under the PCB canvas lists the board's enabled layers in KiCad's order. Click a
@@ -2445,6 +2495,11 @@ index 0000000000..581d37e0fb
 +    hidden), and the amount of dimming is KiCad's "high-contrast dimming factor"
 +    preference, so the Appearance panel and the preferences stay in step.
 +  - `LS` shows the active layer only (the same as 0 %).
++  - **Stackup** opens Board Setup on Physical Stackup, KiCad's layer stack manager.
++  - Shortcuts (KiCad actions of their own, so they are in Preferences > Hotkeys and can
++    be changed there): `[` and `]` previous and next layer of the strip, `Alt+[` and
++    `Alt+]` other layers more transparent and more opaque. KiCad's own `+` and `-` (copper
++    layers) and `H` (normal, dimmed, hidden) are named in the tooltips too.
 +  - The strip has a dock row of its own, next to the drawing. KiCad's Net Inspector and
 +    Search panels (View > Panels) dock at the bottom as well, in the row below it;
 +    panels that share a row share its height, which would make the tabs as high as
@@ -2800,11 +2855,11 @@ index 0000000000..581d37e0fb
 +desktop's light/dark setting while running; translations of the new strings.
 diff --git a/kistudio/VERSION.txt b/kistudio/VERSION.txt
 new file mode 100644
-index 0000000000..78bc1abd14
+index 0000000000..af88ba8248
 --- /dev/null
 +++ b/kistudio/VERSION.txt
 @@ -0,0 +1 @@
-+0.10.0
++0.11.1
 diff --git a/kistudio/packaging/deb/build-deb.sh b/kistudio/packaging/deb/build-deb.sh
 new file mode 100755
 index 0000000000..3c0c9e2c1b
@@ -4415,10 +4470,10 @@ index 0000000000..b741d1174e
 +    pass
 diff --git a/kistudio/pcb/kistudio_design_browser.cpp b/kistudio/pcb/kistudio_design_browser.cpp
 new file mode 100644
-index 0000000000..a9cf8ab44a
+index 0000000000..ebc1b1102c
 --- /dev/null
 +++ b/kistudio/pcb/kistudio_design_browser.cpp
-@@ -0,0 +1,1144 @@
+@@ -0,0 +1,1311 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -4465,6 +4520,14 @@ index 0000000000..a9cf8ab44a
 +#include <tool/actions.h>
 +#include <tool/tool_manager.h>
 +#include <tools/pcb_actions.h>
++#include <tools/pcb_selection_tool.h>
++#include <pcb_draw_panel_gal.h>
++#include <pcb_painter.h>
++#include <settings/app_settings.h>
++#include <view/view.h>
++
++#include <cmath>
++#include <limits>
 +#include <zone.h>
 +
 +#include <wx/choice.h>
@@ -4473,9 +4536,22 @@ index 0000000000..a9cf8ab44a
 +#include <wx/ffile.h>
 +#include <wx/menu.h>
 +#include <wx/sizer.h>
++#include <wx/slider.h>
 +#include <wx/srchctrl.h>
++#include <wx/stattext.h>
 +
 +using namespace KISTUDIO;
++
++namespace
++{
++/// The "net" the dimming of the rest of the board highlights: none.  KiCad dims what is
++/// not on a highlighted net and not selected, so with this only the selection stands out.
++const int FOCUS_NETCODE = std::numeric_limits<int>::min() + 7;
++
++/// The most the slider dims the rest, in percent; some of the board is always seen.
++const int MOST_DIMMED = 90;
++} // namespace
++
 +
 +namespace
 +{
@@ -5147,6 +5223,10 @@ index 0000000000..a9cf8ab44a
 +        m_view( nullptr ),
 +        m_filter( nullptr ),
 +        m_tree( nullptr ),
++        m_contrast( nullptr ),
++        m_contrastValue( nullptr ),
++        m_focused( false ),
++        m_focusSelection( 0 ),
 +        m_pollTimer( this ),
 +        m_dirty( true ),
 +        m_updating( false )
@@ -5173,10 +5253,39 @@ index 0000000000..a9cf8ab44a
 +    top->Add( m_filter, 1, wxEXPAND | wxRIGHT, FromDIP( 4 ) );
 +    top->Add( m_view, 0, wxEXPAND, 0 );
 +
++    // How much the rest of the board is dimmed while something chosen here is selected.  It
++    // is KiCad's own highlight factor, which the highlighted nets (Net Inspector, `) use too.
++    int dimmed = 50;
++
++    if( APP_SETTINGS_BASE* cfg = m_frame->config() )
++        dimmed = (int) std::lround( ( 1.0 - cfg->m_Graphics.highlight_factor ) * 100.0 );
++
++    dimmed = std::clamp( dimmed, 0, MOST_DIMMED );
++
++    wxStaticText* contrastLabel = new wxStaticText( this, wxID_ANY, _( "Dim the rest" ) );
++    m_contrast = new wxSlider( this, wxID_ANY, dimmed, 0, MOST_DIMMED );
++    m_contrastValue = new wxStaticText( this, wxID_ANY, wxString::Format( wxS( "%d%%" ), dimmed ),
++                                        wxDefaultPosition, wxDefaultSize, wxALIGN_RIGHT );
++    m_contrastValue->SetMinSize( wxSize( GetTextExtent( wxS( "100%" ) ).x + FromDIP( 2 ), -1 ) );
++
++    const wxString contrastTip = _( "How much the rest of the board is dimmed while items chosen "
++                                    "here are selected, and while nets are highlighted (Net "
++                                    "Inspector, Highlight Net).  0 % turns the dimming off." );
++    contrastLabel->SetToolTip( contrastTip );
++    m_contrast->SetToolTip( contrastTip );
++
++    wxBoxSizer* contrastRow = new wxBoxSizer( wxHORIZONTAL );
++    contrastRow->Add( contrastLabel, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP( 4 ) );
++    contrastRow->Add( m_contrast, 1, wxALIGN_CENTER_VERTICAL, 0 );
++    contrastRow->Add( m_contrastValue, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP( 4 ) );
++
 +    wxBoxSizer* sizer = new wxBoxSizer( wxVERTICAL );
 +    sizer->Add( top, 0, wxEXPAND | wxALL, FromDIP( 4 ) );
++    sizer->Add( contrastRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP( 4 ) );
 +    sizer->Add( m_tree, 1, wxEXPAND, 0 );
 +    SetSizer( sizer );
++
++    m_contrast->Bind( wxEVT_SLIDER, &DESIGN_BROWSER::onContrast, this );
 +
 +    m_tree->Bind( wxEVT_TREE_SEL_CHANGED, &DESIGN_BROWSER::onTreeSelection, this );
 +    m_tree->Bind( wxEVT_TREE_ITEM_ACTIVATED, &DESIGN_BROWSER::onTreeActivated, this );
@@ -5245,6 +5354,10 @@ index 0000000000..a9cf8ab44a
 +void DESIGN_BROWSER::onPoll( wxTimerEvent& aEvent )
 +{
 +    followBoard();
++
++    // The rest stays dimmed while the selection made here is the editor's selection.
++    if( m_focused && selectionSignature() != m_focusSelection )
++        setFocus( false );
 +
 +    // Rebuilt only while it can be seen; a hidden panel catches up when it is shown again.
 +    if( m_dirty && IsShownOnScreen() )
@@ -5393,9 +5506,15 @@ index 0000000000..a9cf8ab44a
 +
 +    toolManager->RunAction( ACTIONS::selectionClear );
 +
++    if( items.empty() )
++        setFocus( false );
++
 +    if( !items.empty() )
 +    {
 +        toolManager->RunAction( ACTIONS::selectItems, &items );
++
++        // What was chosen stands out: the rest of the board is dimmed.
++        setFocus( true );
 +
 +        // The items are chosen to be edited: the Inspector (KiCad's Properties panel) is
 +        // where that happens, so it is opened when it is hidden.  KiCad's own command does
@@ -5563,12 +5682,115 @@ index 0000000000..a9cf8ab44a
 +    m_expanded.insert( wxString::Format( wxS( "/components#%d" ), m_view->GetSelection() ) );
 +    Rebuild();
 +}
++
++
++
++size_t DESIGN_BROWSER::selectionSignature() const
++{
++    TOOL_MANAGER*       toolManager = m_frame->GetToolManager();
++    PCB_SELECTION_TOOL* selectionTool =
++            toolManager ? toolManager->GetTool<PCB_SELECTION_TOOL>() : nullptr;
++
++    if( !selectionTool )
++        return 0;
++
++    size_t signature = selectionTool->GetSelection().GetSize();
++
++    for( EDA_ITEM* item : selectionTool->GetSelection() )
++        signature = signature * 1000003u ^ std::hash<const void*>()( item );
++
++    return signature;
++}
++
++
++void DESIGN_BROWSER::setFocus( bool aFocus )
++{
++    PCB_DRAW_PANEL_GAL* canvas = m_frame->GetCanvas();
++
++    if( !canvas || !canvas->GetView() || !canvas->GetView()->GetPainter() )
++        return;
++
++    KIGFX::RENDER_SETTINGS* settings = canvas->GetView()->GetPainter()->GetSettings();
++    const std::set<int>     focus = { FOCUS_NETCODE };
++    const bool              ours = settings->IsHighlightEnabled()
++                                   && settings->GetHighlightNetCodes() == focus;
++
++    if( aFocus )
++    {
++        m_focusSelection = selectionSignature();
++
++        // Not over nets that KiCad highlights: they already stand out, the rest dimmed.
++        BOARD* board = m_frame->GetBoard();
++
++        if( m_contrast->GetValue() == 0 || ( board && board->IsHighLightNetON() )
++            || ( settings->IsHighlightEnabled() && !ours ) )
++        {
++            m_focused = false;
++            return;
++        }
++
++        m_focused = true;
++
++        if( ours )
++            return;
++
++        std::set<int> nets = focus;
++        settings->SetHighlight( nets, true );
++    }
++    else
++    {
++        m_focused = false;
++
++        // Only the dimming this panel asked for is taken away.
++        if( !ours )
++            return;
++
++        settings->SetHighlight( false );
++    }
++
++    canvas->GetView()->UpdateAllLayersColor();
++    canvas->Refresh();
++}
++
++
++void DESIGN_BROWSER::onContrast( wxCommandEvent& aEvent )
++{
++    const int dimmed = m_contrast->GetValue();
++
++    m_contrastValue->SetLabel( wxString::Format( wxS( "%d%%" ), dimmed ) );
++
++    // KiCad's highlight factor: what is not highlighted keeps this much of its colour.
++    const float factor = 1.0f - dimmed / 100.0f;
++
++    if( APP_SETTINGS_BASE* cfg = m_frame->config() )
++        cfg->m_Graphics.highlight_factor = factor;
++
++    PCB_DRAW_PANEL_GAL* canvas = m_frame->GetCanvas();
++
++    if( !canvas || !canvas->GetView() || !canvas->GetView()->GetPainter() )
++        return;
++
++    KIGFX::RENDER_SETTINGS* settings = canvas->GetView()->GetPainter()->GetSettings();
++
++    settings->SetHighlightFactor( factor );
++
++    // The dimmed and brightened colours are worked out from the factor with the others.
++    settings->LoadColors( m_frame->GetColorSettings() );
++
++    if( dimmed == 0 && m_focused )
++        setFocus( false );
++    else if( dimmed > 0 && !m_focused && m_focusSelection != 0 && selectionSignature() == m_focusSelection )
++        setFocus( true );
++
++    canvas->GetView()->UpdateAllLayersColor();
++    canvas->Refresh();
++}
 diff --git a/kistudio/pcb/kistudio_design_browser.h b/kistudio/pcb/kistudio_design_browser.h
 new file mode 100644
-index 0000000000..415ab1deaa
+index 0000000000..6bcb195169
 --- /dev/null
 +++ b/kistudio/pcb/kistudio_design_browser.h
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,140 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -5603,6 +5825,8 @@ index 0000000000..415ab1deaa
 +class TOOL_ACTION;
 +class wxChoice;
 +class wxSearchCtrl;
++class wxSlider;
++class wxStaticText;
 +
 +namespace KISTUDIO
 +{
@@ -5677,6 +5901,15 @@ index 0000000000..415ab1deaa
 +
 +    void runAction( const TOOL_ACTION& aAction );
 +
++    /// Dim everything on the board that is not selected (true), or stop doing so.
++    void setFocus( bool aFocus );
++
++    /// A number for the editor's selection as it is now.
++    size_t selectionSignature() const;
++
++    /// How much the rest is dimmed, from the slider: KiCad's highlight factor.
++    void onContrast( wxCommandEvent& aEvent );
++
 +    /// Watch the board the frame has now; a new board replaces the one watched before.
 +    void followBoard();
 +
@@ -5685,6 +5918,10 @@ index 0000000000..415ab1deaa
 +    wxChoice*       m_view;
 +    wxSearchCtrl*   m_filter;
 +    wxTreeCtrl*     m_tree;
++    wxSlider*       m_contrast;       ///< how much the rest is dimmed, in percent
++    wxStaticText*   m_contrastValue;
++    bool            m_focused;        ///< the rest of the board is dimmed for this panel
++    size_t          m_focusSelection; ///< the selection it was dimmed for
 +    wxTimer         m_pollTimer;
 +    bool            m_dirty;
 +    bool            m_updating;
@@ -5696,10 +5933,10 @@ index 0000000000..415ab1deaa
 +#endif // KISTUDIO_DESIGN_BROWSER_H
 diff --git a/kistudio/pcb/kistudio_layer_tabs.cpp b/kistudio/pcb/kistudio_layer_tabs.cpp
 new file mode 100644
-index 0000000000..ea865812d5
+index 0000000000..36537317e2
 --- /dev/null
 +++ b/kistudio/pcb/kistudio_layer_tabs.cpp
-@@ -0,0 +1,684 @@
+@@ -0,0 +1,816 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -5736,6 +5973,12 @@ index 0000000000..ea865812d5
 +#include <settings/common_settings.h>
 +#include <view/view.h>
 +#include <widgets/appearance_controls.h>
++#include <hotkeys_basic.h>
++#include <tool/actions.h>
++#include <tool/tool_action.h>
++#include <tool/tool_interactive.h>
++#include <tool/tool_manager.h>
++#include <tools/pcb_actions.h>
 +
 +#include <wx/dcbuffer.h>
 +#include <wx/evtloop.h>
@@ -5758,6 +6001,83 @@ index 0000000000..ea865812d5
 +
 +    return loop && loop->IsMain() && !loop->IsYielding();
 +}
++
++// The strip's commands as KiCad actions: their shortcuts are listed and can be changed in
++// Preferences > Hotkeys, like KiCad's own.  Their names start with "pcbnew." so that they
++// are among the PCB editor's commands there.  Their texts are plain: KiCad translates an
++// action's texts when it shows them.
++TOOL_ACTION g_layerPrevAll( TOOL_ACTION_ARGS()
++        .Name( "pcbnew.KiStudioLayerTabs.previousLayer" )
++        .Scope( AS_GLOBAL )
++        .DefaultHotkey( '[' )
++        .FriendlyName( ( "Previous Layer (all layers)" ) )
++        .Tooltip( ( "Make the previous layer of the layer tabs active, copper or not" ) ) );
++
++TOOL_ACTION g_layerNextAll( TOOL_ACTION_ARGS()
++        .Name( "pcbnew.KiStudioLayerTabs.nextLayer" )
++        .Scope( AS_GLOBAL )
++        .DefaultHotkey( ']' )
++        .FriendlyName( ( "Next Layer (all layers)" ) )
++        .Tooltip( ( "Make the next layer of the layer tabs active, copper or not" ) ) );
++
++TOOL_ACTION g_otherLayersLessOpaque( TOOL_ACTION_ARGS()
++        .Name( "pcbnew.KiStudioLayerTabs.otherLayersLessOpaque" )
++        .Scope( AS_GLOBAL )
++        .DefaultHotkey( MD_ALT + '[' )
++        .FriendlyName( ( "Other Layers More Transparent" ) )
++        .Tooltip( ( "Step the opacity of the layers other than the active one down: 100, 75, "
++                     "50, 25, 0 %" ) ) );
++
++TOOL_ACTION g_otherLayersMoreOpaque( TOOL_ACTION_ARGS()
++        .Name( "pcbnew.KiStudioLayerTabs.otherLayersMoreOpaque" )
++        .Scope( AS_GLOBAL )
++        .DefaultHotkey( MD_ALT + ']' )
++        .FriendlyName( ( "Other Layers More Opaque" ) )
++        .Tooltip( ( "Step the opacity of the layers other than the active one up" ) ) );
++
++
++/// The shortcut of an action as text, for a tooltip: " (Alt+[)", or nothing.
++wxString shortcutOf( const TOOL_ACTION& aAction )
++{
++    const int key = aAction.GetHotKey();
++
++    return key ? wxString::Format( wxS( " (%s)" ), KeyNameFromKeyCode( key ) ) : wxString();
++}
++
++
++/// Carries the actions above to the strip.  A tool of the PCB editor's tool manager,
++/// added after KiCad's own tools.
++class LAYER_TABS_TOOL : public TOOL_INTERACTIVE
++{
++public:
++    explicit LAYER_TABS_TOOL( LAYER_TABS* aTabs ) :
++            TOOL_INTERACTIVE( "kistudio.LayerTabsTool" ),
++            m_tabs( aTabs )
++    {
++    }
++
++    void Reset( RESET_REASON aReason ) override {}
++
++    /// The tool manager reads the transitions when its tools are reset; this one is added
++    /// after that, so it asks for them itself once.
++    void Start() { setTransitions(); }
++
++    void setTransitions() override
++    {
++        Go( &LAYER_TABS_TOOL::previousLayer, g_layerPrevAll.MakeEvent() );
++        Go( &LAYER_TABS_TOOL::nextLayer, g_layerNextAll.MakeEvent() );
++        Go( &LAYER_TABS_TOOL::lessOpaque, g_otherLayersLessOpaque.MakeEvent() );
++        Go( &LAYER_TABS_TOOL::moreOpaque, g_otherLayersMoreOpaque.MakeEvent() );
++    }
++
++private:
++    int previousLayer( const TOOL_EVENT& aEvent ) { m_tabs->StepActiveLayer( -1 ); return 0; }
++    int nextLayer( const TOOL_EVENT& aEvent ) { m_tabs->StepActiveLayer( 1 ); return 0; }
++    int lessOpaque( const TOOL_EVENT& aEvent ) { m_tabs->StepOtherLayersOpacity( 1 ); return 0; }
++    int moreOpaque( const TOOL_EVENT& aEvent ) { m_tabs->StepOtherLayersOpacity( -1 ); return 0; }
++
++    LAYER_TABS* m_tabs;
++};
 +} // namespace
 +
 +
@@ -5896,7 +6216,11 @@ index 0000000000..ea865812d5
 +
 +    m_singleLayerRect = wxRect( x, margin, aDc.GetTextExtent( wxS( "LS" ) ).x + FromDIP( 16 ),
 +                                buttonHeight );
-+    x = m_singleLayerRect.GetRight() + 1 + FromDIP( 8 );
++    x = m_singleLayerRect.GetRight() + 1 + gap;
++
++    m_stackupRect = wxRect( x, margin, aDc.GetTextExtent( _( "Stackup" ) ).x + FromDIP( 16 ),
++                            buttonHeight );
++    x = m_stackupRect.GetRight() + 1 + FromDIP( 8 );
 +
 +    for( wxRect& arrow : m_leftArrows )
 +    {
@@ -5969,6 +6293,9 @@ index 0000000000..ea865812d5
 +    if( m_singleLayerRect.Contains( aPosition ) )
 +        return PART::SINGLE_LAYER;
 +
++    if( m_stackupRect.Contains( aPosition ) )
++        return PART::STACKUP;
++
 +    if( m_leftArrows[0].Contains( aPosition ) || m_rightArrows[0].Contains( aPosition ) )
 +        return PART::PREVIOUS;
 +
@@ -6002,17 +6329,32 @@ index 0000000000..ea865812d5
 +        return _( "Colour of the active layer" );
 +
 +    case PART::OPACITY:
-+        return _( "Opacity of the layers other than the active one.  Click to step down "
-+                  "(100, 75, 50, 25, 0 %), right-click to step back up." );
++        return wxString::Format( _( "Opacity of the layers other than the active one.  Click "
++                                    "to step down (100, 75, 50, 25, 0 %%)%s, right-click to "
++                                    "step back up%s.  %s cycles normal, dimmed and hidden." ),
++                                 shortcutOf( g_otherLayersLessOpaque ),
++                                 shortcutOf( g_otherLayersMoreOpaque ),
++                                 KeyNameFromKeyCode( ACTIONS::highContrastModeCycle.GetHotKey() ) );
 +
 +    case PART::SINGLE_LAYER:
 +        return _( "Show the active layer only" );
 +
++    case PART::STACKUP:
++        return _( "The layer stack: Board Setup > Board Stackup > Physical Stackup (number of "
++                  "copper layers, thicknesses, materials).  The layers' names and which are in "
++                  "use are on the Board Editor Layers page next to it." );
++
 +    case PART::PREVIOUS:
-+        return _( "Make the previous layer active" );
++        return wxString::Format( _( "Make the previous layer active%s.  %s goes to the previous "
++                                    "copper layer." ),
++                                 shortcutOf( g_layerPrevAll ),
++                                 KeyNameFromKeyCode( PCB_ACTIONS::layerPrev.GetHotKey() ) );
 +
 +    case PART::NEXT:
-+        return _( "Make the next layer active" );
++        return wxString::Format( _( "Make the next layer active%s.  %s goes to the next copper "
++                                    "layer." ),
++                                 shortcutOf( g_layerNextAll ),
++                                 KeyNameFromKeyCode( PCB_ACTIONS::layerNext.GetHotKey() ) );
 +
 +    case PART::TAB:
 +        return _( "Click to make the layer active, right-click to show or hide it, scroll to "
@@ -6152,6 +6494,7 @@ index 0000000000..ea865812d5
 +    drawButton( dc, m_opacityRect, PART::OPACITY, m_otherOpacity > 0 && m_otherOpacity < 100,
 +                wxString::Format( wxS( "%d%%" ), m_otherOpacity ) );
 +    drawButton( dc, m_singleLayerRect, PART::SINGLE_LAYER, m_otherOpacity == 0, wxS( "LS" ) );
++    drawButton( dc, m_stackupRect, PART::STACKUP, false, _( "Stackup" ) );
 +
 +    for( const auto* arrows : { &m_leftArrows, &m_rightArrows } )
 +    {
@@ -6211,7 +6554,7 @@ index 0000000000..ea865812d5
 +}
 +
 +
-+void LAYER_TABS::stepOtherLayersOpacity( int aDirection )
++void LAYER_TABS::StepOtherLayersOpacity( int aDirection )
 +{
 +    const int current = otherLayersOpacity();
 +
@@ -6245,7 +6588,7 @@ index 0000000000..ea865812d5
 +}
 +
 +
-+void LAYER_TABS::stepActiveLayer( int aDirection )
++void LAYER_TABS::StepActiveLayer( int aDirection )
 +{
 +    if( m_tabs.empty() )
 +        return;
@@ -6274,10 +6617,11 @@ index 0000000000..ea865812d5
 +
 +    switch( partAt( aEvent.GetPosition(), tab ) )
 +    {
-+    case PART::OPACITY:      stepOtherLayersOpacity( 1 );                             break;
++    case PART::OPACITY:      StepOtherLayersOpacity( 1 );                             break;
 +    case PART::SINGLE_LAYER: setOtherLayersOpacity( m_otherOpacity == 0 ? 100 : 0 );  break;
-+    case PART::PREVIOUS:     stepActiveLayer( -1 );                                   break;
-+    case PART::NEXT:         stepActiveLayer( 1 );                                    break;
++    case PART::STACKUP:      ShowStackup();                                           return;
++    case PART::PREVIOUS:     StepActiveLayer( -1 );                                   break;
++    case PART::NEXT:         StepActiveLayer( 1 );                                    break;
 +    case PART::TAB:          m_frame->SetActiveLayer( m_tabs[tab].layer );            break;
 +    default:                                                                          break;
 +    }
@@ -6299,7 +6643,7 @@ index 0000000000..ea865812d5
 +
 +    if( part == PART::OPACITY )
 +    {
-+        stepOtherLayersOpacity( -1 );
++        StepOtherLayersOpacity( -1 );
 +    }
 +    else if( part == PART::TAB )
 +    {
@@ -6384,12 +6728,37 @@ index 0000000000..ea865812d5
 +    if( readBoardState() )
 +        Refresh();
 +}
++
++
++void LAYER_TABS::ShowStackup()
++{
++    // Once the click is over: the dialog waits for the user.
++    CallAfter(
++            [this]()
++            {
++                m_frame->ShowBoardSetupDialog( _( "Physical Stackup" ) );
++            } );
++}
++
++
++void KISTUDIO::RegisterLayerTabsTool( PCB_EDIT_FRAME* aFrame, LAYER_TABS* aTabs )
++{
++    TOOL_MANAGER* toolManager = aFrame ? aFrame->GetToolManager() : nullptr;
++
++    if( !toolManager || !aTabs || toolManager->FindTool( "kistudio.LayerTabsTool" ) )
++        return;
++
++    LAYER_TABS_TOOL* tool = new LAYER_TABS_TOOL( aTabs );
++
++    toolManager->RegisterTool( tool );
++    tool->Start();
++}
 diff --git a/kistudio/pcb/kistudio_layer_tabs.h b/kistudio/pcb/kistudio_layer_tabs.h
 new file mode 100644
-index 0000000000..e7d86887a9
+index 0000000000..cde47bf1e8
 --- /dev/null
 +++ b/kistudio/pcb/kistudio_layer_tabs.h
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,144 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -6431,7 +6800,8 @@ index 0000000000..e7d86887a9
 + * makes a layer the active one and a right-click shows or hides it.  To the left of the
 + * tabs are the active layer's colour, a button that steps the opacity of the other layers
 + * (KiCad's "inactive layers" display mode: normal, dimmed by the preferred amount, hidden)
-+ * and the "LS" box for showing the active layer only.  A pair of arrows at each end of the
++ * the "LS" box for showing the active layer only and a button that opens the physical
++ * stackup in Board Setup.  A pair of arrows at each end of the
 + * tabs makes the previous or the next layer active, going round from the last layer to
 + * the first.
 + *
@@ -6447,6 +6817,16 @@ index 0000000000..e7d86887a9
 +
 +    int GetPreferredHeight() const;
 +
++    /// Make the layers other than the active one more (aDirection > 0) or less
++    /// transparent, one step of the opacity button (also the shortcuts Alt+[ and Alt+]).
++    void StepOtherLayersOpacity( int aDirection );
++
++    /// Make the previous or next layer of the strip active, going round (also [ and ]).
++    void StepActiveLayer( int aDirection );
++
++    /// Open Board Setup on the physical stackup.
++    void ShowStackup();
++
 +private:
 +    enum class PART
 +    {
@@ -6454,6 +6834,7 @@ index 0000000000..e7d86887a9
 +        SWATCH,
 +        OPACITY,
 +        SINGLE_LAYER,
++        STACKUP,
 +        PREVIOUS,
 +        NEXT,
 +        TAB
@@ -6483,8 +6864,6 @@ index 0000000000..e7d86887a9
 +    /// How much of their own colour the layers other than the active one show, in percent.
 +    int  otherLayersOpacity() const;
 +    void setOtherLayersOpacity( int aPercent );
-+    void stepOtherLayersOpacity( int aDirection );
-+    void stepActiveLayer( int aDirection );
 +
 +    void onPaint( wxPaintEvent& aEvent );
 +    void onLeftDown( wxMouseEvent& aEvent );
@@ -6503,6 +6882,7 @@ index 0000000000..e7d86887a9
 +    wxRect                m_swatchRect;
 +    wxRect                m_opacityRect;
 +    wxRect                m_singleLayerRect;
++    wxRect                m_stackupRect;
 +    std::array<wxRect, 2> m_leftArrows;   ///< previous, next
 +    std::array<wxRect, 2> m_rightArrows;  ///< previous, next
 +    int                   m_tabsStart;    ///< x of the scrolled tab area
@@ -6515,6 +6895,10 @@ index 0000000000..e7d86887a9
 +    bool                  m_needScrollToActive;
 +    wxTimer               m_pollTimer;
 +};
++
++/// The strip's commands as KiCad actions, so that they have shortcuts that can be changed
++/// in Preferences > Hotkeys.  Called once for the PCB editor's tool manager.
++void RegisterLayerTabsTool( PCB_EDIT_FRAME* aFrame, LAYER_TABS* aTabs );
 +
 +} // namespace KISTUDIO
 +
@@ -16277,10 +16661,10 @@ index 0000000000..ff5ab27ccd
 +#endif // KISTUDIO_RIBBON_H
 diff --git a/kistudio/shell/kistudio_search.cpp b/kistudio/shell/kistudio_search.cpp
 new file mode 100644
-index 0000000000..a133d8d1c4
+index 0000000000..a8f8130b8b
 --- /dev/null
 +++ b/kistudio/shell/kistudio_search.cpp
-@@ -0,0 +1,452 @@
+@@ -0,0 +1,542 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -16318,7 +16702,8 @@ index 0000000000..a133d8d1c4
 +{
 +const int    SEARCH_WIDTH_DIP = 210;
 +const int    LIST_WIDTH_DIP = 460;
-+const size_t MOST_SUGGESTIONS = 10;
++const size_t MOST_SUGGESTIONS = 300;   // matches kept; the list scrolls
++const size_t VISIBLE_SUGGESTIONS = 12; // rows shown at once
 +
 +
 +/**
@@ -16377,22 +16762,24 @@ index 0000000000..a133d8d1c4
 +    SUGGESTIONS( COMMAND_SEARCH* aSearch, wxWindow* aParent ) :
 +            wxPopupWindow( aParent, wxBORDER_NONE ),
 +            m_search( aSearch ),
-+            m_selected( 0 )
++            m_selected( 0 ),
++            m_first( 0 )
 +    {
 +        SetBackgroundStyle( wxBG_STYLE_PAINT );
 +
 +        Bind( wxEVT_PAINT, &SUGGESTIONS::onPaint, this );
 +        Bind( wxEVT_MOTION, &SUGGESTIONS::onMotion, this );
 +        Bind( wxEVT_LEFT_UP, &SUGGESTIONS::onLeftUp, this );
++        Bind( wxEVT_MOUSEWHEEL, &SUGGESTIONS::onWheel, this );
 +    }
 +
 +    void SetRows( const std::vector<RIBBON_COMMAND>& aRows )
 +    {
 +        m_rows = aRows;
 +        m_selected = 0;
++        m_first = 0;
 +
-+        SetSize( FromDIP( LIST_WIDTH_DIP ),
-+                 2 * margin() + (int) std::max<size_t>( 1, m_rows.size() ) * rowHeight() );
++        SetSize( FromDIP( LIST_WIDTH_DIP ), 2 * margin() + std::max( 1, visibleRows() ) * rowHeight() );
 +        Refresh();
 +    }
 +
@@ -16406,18 +16793,60 @@ index 0000000000..a133d8d1c4
 +        const int count = (int) m_rows.size();
 +
 +        m_selected = ( m_selected + aBy % count + count ) % count;
++        keepSelectedInSight();
 +        Refresh();
++    }
++
++    /// Scroll the list by a number of rows (the mouse wheel, here or over the search box).
++    void Scroll( int aRows )
++    {
++        const int last = std::max( 0, (int) m_rows.size() - visibleRows() );
++        const int first = std::clamp( m_first + aRows, 0, last );
++
++        if( first != m_first )
++        {
++            m_first = first;
++            Refresh();
++        }
 +    }
 +
 +private:
 +    int margin() const { return FromDIP( 5 ); }
 +    int rowHeight() const { return GetCharHeight() + FromDIP( 12 ); }
++    int scrollBarWidth() const { return scrolls() ? FromDIP( 6 ) : 0; }
++
++    int visibleRows() const
++    {
++        return (int) std::min( m_rows.size(), VISIBLE_SUGGESTIONS );
++    }
++
++    bool scrolls() const { return m_rows.size() > VISIBLE_SUGGESTIONS; }
++
++    void keepSelectedInSight()
++    {
++        if( m_selected < m_first )
++            m_first = m_selected;
++        else if( m_selected >= m_first + visibleRows() )
++            m_first = m_selected - visibleRows() + 1;
++    }
 +
 +    int rowAt( const wxPoint& aPosition ) const
 +    {
 +        const int row = ( aPosition.y - margin() ) / rowHeight();
 +
-+        return aPosition.y >= margin() && row < (int) m_rows.size() ? row : -1;
++        if( aPosition.y < margin() || row >= visibleRows() )
++            return -1;
++
++        const int index = m_first + row;
++        return index < (int) m_rows.size() ? index : -1;
++    }
++
++    void onWheel( wxMouseEvent& aEvent )
++    {
++        const int delta = aEvent.GetWheelDelta() > 0 ? aEvent.GetWheelDelta() : 120;
++        const int steps = aEvent.GetWheelRotation() / delta;
++
++        Scroll( -3 * ( steps == 0 ? ( aEvent.GetWheelRotation() > 0 ? 1 : -1 ) : steps ) );
 +    }
 +
 +    void onPaint( wxPaintEvent& aEvent )
@@ -16447,14 +16876,31 @@ index 0000000000..a133d8d1c4
 +            return;
 +        }
 +
-+        for( size_t index = 0; index < m_rows.size(); ++index )
++        // How far the list is scrolled: a thin bar at the right.
++        if( scrolls() )
++        {
++            const int    trackHeight = size.y - 2 * margin();
++            const int    count = (int) m_rows.size();
++            const int    thumbHeight = std::max( FromDIP( 16 ), trackHeight * visibleRows() / count );
++            const int    thumbTop = margin() + ( trackHeight - thumbHeight ) * m_first
++                                                   / std::max( 1, count - visibleRows() );
++            const wxRect thumb( size.x - margin() - scrollBarWidth(), thumbTop, scrollBarWidth(),
++                                thumbHeight );
++
++            dc.SetPen( *wxTRANSPARENT_PEN );
++            dc.SetBrush( wxBrush( palette.border ) );
++            dc.DrawRoundedRectangle( thumb, scrollBarWidth() / 2.0 );
++        }
++
++        for( int index = m_first; index < (int) m_rows.size() && index < m_first + visibleRows(); ++index )
 +        {
 +            const RIBBON_COMMAND& row = m_rows[index];
-+            const wxRect          rect( margin(), margin() + (int) index * rowHeight(),
-+                                        size.x - 2 * margin(), rowHeight() );
++            const wxRect          rect( margin(), margin() + ( index - m_first ) * rowHeight(),
++                                        size.x - 2 * margin() - scrollBarWidth() - ( scrolls() ? FromDIP( 3 ) : 0 ),
++                                        rowHeight() );
 +            const int             middle = rect.y + rect.height / 2;
 +
-+            if( (int) index == m_selected )
++            if( index == m_selected )
 +            {
 +                dc.SetPen( *wxTRANSPARENT_PEN );
 +                dc.SetBrush( wxBrush( palette.accentSoft ) );
@@ -16521,6 +16967,7 @@ index 0000000000..a133d8d1c4
 +    COMMAND_SEARCH*             m_search;
 +    std::vector<RIBBON_COMMAND> m_rows;
 +    int                         m_selected;
++    int                         m_first; ///< the row shown at the top
 +};
 +} // namespace KISTUDIO
 +
@@ -16550,6 +16997,21 @@ index 0000000000..a133d8d1c4
 +    m_text->Bind( wxEVT_KEY_DOWN, &COMMAND_SEARCH::onKey, this );
 +    m_text->Bind( wxEVT_SET_FOCUS, &COMMAND_SEARCH::onFocus, this );
 +    m_text->Bind( wxEVT_KILL_FOCUS, &COMMAND_SEARCH::onLoseFocus, this );
++    m_text->Bind( wxEVT_MOUSEWHEEL,
++                  [this]( wxMouseEvent& aEvent )
++                  {
++                      // While the list is open the wheel scrolls it, wherever the pointer is
++                      // (Windows gives the wheel to the window with the keyboard).
++                      if( m_suggestions && m_suggestions->IsShown() )
++                      {
++                          const int delta = aEvent.GetWheelDelta() > 0 ? aEvent.GetWheelDelta() : 120;
++                          const int steps = aEvent.GetWheelRotation() / delta;
++                          m_suggestions->Scroll( -3 * ( steps == 0 ? ( aEvent.GetWheelRotation() > 0 ? 1 : -1 ) : steps ) );
++                          return;
++                      }
++
++                      aEvent.Skip();
++                  } );
 +    Bind( wxEVT_SIZE, &COMMAND_SEARCH::onSize, this );
 +}
 +
@@ -16692,6 +17154,18 @@ index 0000000000..a133d8d1c4
 +
 +        return;
 +
++    case WXK_PAGEDOWN:
++        if( open )
++            m_suggestions->Step( (int) VISIBLE_SUGGESTIONS - 1 );
++
++        return;
++
++    case WXK_PAGEUP:
++        if( open )
++            m_suggestions->Step( 1 - (int) VISIBLE_SUGGESTIONS );
++
++        return;
++
 +    case WXK_RETURN:
 +    case WXK_NUMPAD_ENTER:
 +        if( open )
@@ -16826,10 +17300,10 @@ index 0000000000..e87d01cc29
 +#endif // KISTUDIO_SEARCH_H
 diff --git a/kistudio/shell/kistudio_shell_pcb.cpp b/kistudio/shell/kistudio_shell_pcb.cpp
 new file mode 100644
-index 0000000000..066e5297db
+index 0000000000..a3a7d699e2
 --- /dev/null
 +++ b/kistudio/shell/kistudio_shell_pcb.cpp
-@@ -0,0 +1,726 @@
+@@ -0,0 +1,729 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -17490,6 +17964,9 @@ index 0000000000..066e5297db
 +    // made the tabs as high as those panels.
 +    LAYER_TABS* layerTabs = new LAYER_TABS( aFrame );
 +    const int   layerTabsHeight = layerTabs->GetPreferredHeight();
++
++    // Its commands, with shortcuts ([ ], Alt+[ Alt+]).
++    RegisterLayerTabsTool( aFrame, layerTabs );
 +
 +    aAuiManager.AddPane( layerTabs, EDA_PANE().Name( wxS( "KiStudioLayerTabs" ) )
 +                                            .Bottom().Layer( 0 ).Row( LAYER_TABS_ROW )

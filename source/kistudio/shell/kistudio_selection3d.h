@@ -29,8 +29,8 @@ namespace KISTUDIO
 
 /**
  * Draw over the 3D board the copper of what is selected in the PCB editor (tracks, arcs,
- * vias, pads, zones, copper shapes) and of the nets highlighted there, in the 3D view's
- * selection colour: solid where it can be seen, and faintly through the parts and the
+ * vias, pads, zones, copper shapes) and of the nets highlighted there, in the colour of the
+ * board's copper, a little brighter: solid where it can be seen, and faintly through the parts and the
  * board, so that a net can be followed under the components as it is in the PCB editor.
  *
  * KiCad's 3D view shows a selected footprint by tinting its model, and nothing else of the

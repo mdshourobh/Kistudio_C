@@ -48,6 +48,9 @@ const float THROUGH_ALPHA = 0.30f;
 /// Opacity of the selection where it can be seen.
 const float SEEN_ALPHA = 0.85f;
 
+/// How much brighter than the board's copper the selection is drawn (0 the same, 1 white).
+const double COPPER_LIFT = 0.30;
+
 
 /// The triangles of the selection on one copper layer, in 3D units.
 struct LAYER_SHAPES
@@ -318,8 +321,12 @@ void KISTUDIO::DrawSelection3D( const BOARD_ADAPTER& aAdapter, const CAMERA& aCa
     if( shown.layers.empty() )
         return;
 
-    const KIGFX::COLOR4D color = aAdapter.m_Cfg ? aAdapter.m_Cfg->m_Render.opengl_selection_color
-                                                : KIGFX::COLOR4D( 0.0, 1.0, 0.0, 1.0 );
+    // In the colour of the board's copper, which is what it is, a little brighter than the
+    // copper around it so that it stands out from it.
+    const SFVEC4F&       copper = aAdapter.m_CopperColor;
+    const KIGFX::COLOR4D color( std::min( 1.0, copper.r + ( 1.0 - copper.r ) * COPPER_LIFT ),
+                                std::min( 1.0, copper.g + ( 1.0 - copper.g ) * COPPER_LIFT ),
+                                std::min( 1.0, copper.b + ( 1.0 - copper.b ) * COPPER_LIFT ), 1.0 );
 
     glPushAttrib( GL_ALL_ATTRIB_BITS );
     glPushClientAttrib( GL_CLIENT_VERTEX_ARRAY_BIT );

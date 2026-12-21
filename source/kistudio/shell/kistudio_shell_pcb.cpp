@@ -659,6 +659,9 @@ void KISTUDIO::AttachPcbEditor( PCB_EDIT_FRAME* aFrame, wxAuiManager& aAuiManage
     LAYER_TABS* layerTabs = new LAYER_TABS( aFrame );
     const int   layerTabsHeight = layerTabs->GetPreferredHeight();
 
+    // Its commands, with shortcuts ([ ], Alt+[ Alt+]).
+    RegisterLayerTabsTool( aFrame, layerTabs );
+
     aAuiManager.AddPane( layerTabs, EDA_PANE().Name( wxS( "KiStudioLayerTabs" ) )
                                             .Bottom().Layer( 0 ).Row( LAYER_TABS_ROW )
                                             .CaptionVisible( false )

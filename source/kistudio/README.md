@@ -279,6 +279,9 @@ What is different on Windows:
   KiCad's menus is found, in the current language and with the current shortcuts.
   A command that has buttons on several pages is listed once; it is shown on the page
   that is open if it has a button there, otherwise where KiCad's menus have it.
+  Every match is listed, the best first; twelve rows are shown at a time and the list
+  scrolls with the mouse wheel (over the list or over the search box), the arrow keys,
+  Page Up and Page Down.
 - Quick buttons sit at the right end of the tab row, after the search box:
   - **>_** opens a command shell in the project's folder, with `kicad-cli` and the other
     KiCad programs on its PATH and the library settings this KiCad runs with (what "KiCad
@@ -482,7 +485,9 @@ selection. Here the copper of what is selected in the PCB editor (tracks, arcs, 
 zones, copper shapes; selecting a net selects them all) and of the highlighted nets
 (`` ` ``, Highlight Net) is drawn over the 3D board (`shell/kistudio_selection3d.cpp`):
 
-- in the 3D view's selection colour, on the outer layers just outside the board (over the
+- in the colour of the board's copper (the 3D view's copper colour, 30 % of the way to
+  white so that it stands out from the copper around it), on the outer layers just
+  outside the board (over the
   solder mask and the silk screen), on the inner layers in the middle of their copper;
 - solid where it can be seen, and at 30 % through what is in front of it, the parts and
   the board, so that a net is followed under the components and on the inner layers as
@@ -586,6 +591,14 @@ Entries hold the KIIDs of their items, never pointers, and are resolved through
 selection made on the canvas. The **Design Panel** button of the Home page (View) shows and
 hides the panel.
 
+
+While items chosen in the panel are the editor's selection, the rest of the board is
+dimmed so that they stand out: KiCad's net highlighting is switched on for a net that does
+not exist, and KiCad dims whatever is neither selected nor highlighted. **Dim the rest**, a
+slider at the top of the panel, sets how much (0 to 90 %; 0 switches it off). It is
+KiCad's own highlight factor (`graphics.highlight_factor` of the PCB editor's settings),
+so it sets the dimming of highlighted nets too (Net Inspector, Highlight Net). A selection
+made otherwise ends the dimming; nets highlighted by KiCad are left alone.
 ## Layer tabs, Inspector and side panels
 
 - The strip under the PCB canvas lists the board's enabled layers in KiCad's order. Click a
@@ -599,6 +612,11 @@ hides the panel.
     hidden), and the amount of dimming is KiCad's "high-contrast dimming factor"
     preference, so the Appearance panel and the preferences stay in step.
   - `LS` shows the active layer only (the same as 0 %).
+  - **Stackup** opens Board Setup on Physical Stackup, KiCad's layer stack manager.
+  - Shortcuts (KiCad actions of their own, so they are in Preferences > Hotkeys and can
+    be changed there): `[` and `]` previous and next layer of the strip, `Alt+[` and
+    `Alt+]` other layers more transparent and more opaque. KiCad's own `+` and `-` (copper
+    layers) and `H` (normal, dimmed, hidden) are named in the tooltips too.
   - The strip has a dock row of its own, next to the drawing. KiCad's Net Inspector and
     Search panels (View > Panels) dock at the bottom as well, in the row below it;
     panels that share a row share its height, which would make the tabs as high as

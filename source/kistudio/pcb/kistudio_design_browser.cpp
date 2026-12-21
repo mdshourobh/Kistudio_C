@@ -44,6 +44,14 @@
 #include <tool/actions.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_actions.h>
+#include <tools/pcb_selection_tool.h>
+#include <pcb_draw_panel_gal.h>
+#include <pcb_painter.h>
+#include <settings/app_settings.h>
+#include <view/view.h>
+
+#include <cmath>
+#include <limits>
 #include <zone.h>
 
 #include <wx/choice.h>
@@ -52,9 +60,22 @@
 #include <wx/ffile.h>
 #include <wx/menu.h>
 #include <wx/sizer.h>
+#include <wx/slider.h>
 #include <wx/srchctrl.h>
+#include <wx/stattext.h>
 
 using namespace KISTUDIO;
+
+namespace
+{
+/// The "net" the dimming of the rest of the board highlights: none.  KiCad dims what is
+/// not on a highlighted net and not selected, so with this only the selection stands out.
+const int FOCUS_NETCODE = std::numeric_limits<int>::min() + 7;
+
+/// The most the slider dims the rest, in percent; some of the board is always seen.
+const int MOST_DIMMED = 90;
+} // namespace
+
 
 namespace
 {
@@ -726,6 +747,10 @@ DESIGN_BROWSER::DESIGN_BROWSER( PCB_EDIT_FRAME* aFrame ) :
         m_view( nullptr ),
         m_filter( nullptr ),
         m_tree( nullptr ),
+        m_contrast( nullptr ),
+        m_contrastValue( nullptr ),
+        m_focused( false ),
+        m_focusSelection( 0 ),
         m_pollTimer( this ),
         m_dirty( true ),
         m_updating( false )
@@ -752,10 +777,39 @@ DESIGN_BROWSER::DESIGN_BROWSER( PCB_EDIT_FRAME* aFrame ) :
     top->Add( m_filter, 1, wxEXPAND | wxRIGHT, FromDIP( 4 ) );
     top->Add( m_view, 0, wxEXPAND, 0 );
 
+    // How much the rest of the board is dimmed while something chosen here is selected.  It
+    // is KiCad's own highlight factor, which the highlighted nets (Net Inspector, `) use too.
+    int dimmed = 50;
+
+    if( APP_SETTINGS_BASE* cfg = m_frame->config() )
+        dimmed = (int) std::lround( ( 1.0 - cfg->m_Graphics.highlight_factor ) * 100.0 );
+
+    dimmed = std::clamp( dimmed, 0, MOST_DIMMED );
+
+    wxStaticText* contrastLabel = new wxStaticText( this, wxID_ANY, _( "Dim the rest" ) );
+    m_contrast = new wxSlider( this, wxID_ANY, dimmed, 0, MOST_DIMMED );
+    m_contrastValue = new wxStaticText( this, wxID_ANY, wxString::Format( wxS( "%d%%" ), dimmed ),
+                                        wxDefaultPosition, wxDefaultSize, wxALIGN_RIGHT );
+    m_contrastValue->SetMinSize( wxSize( GetTextExtent( wxS( "100%" ) ).x + FromDIP( 2 ), -1 ) );
+
+    const wxString contrastTip = _( "How much the rest of the board is dimmed while items chosen "
+                                    "here are selected, and while nets are highlighted (Net "
+                                    "Inspector, Highlight Net).  0 % turns the dimming off." );
+    contrastLabel->SetToolTip( contrastTip );
+    m_contrast->SetToolTip( contrastTip );
+
+    wxBoxSizer* contrastRow = new wxBoxSizer( wxHORIZONTAL );
+    contrastRow->Add( contrastLabel, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP( 4 ) );
+    contrastRow->Add( m_contrast, 1, wxALIGN_CENTER_VERTICAL, 0 );
+    contrastRow->Add( m_contrastValue, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP( 4 ) );
+
     wxBoxSizer* sizer = new wxBoxSizer( wxVERTICAL );
     sizer->Add( top, 0, wxEXPAND | wxALL, FromDIP( 4 ) );
+    sizer->Add( contrastRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP( 4 ) );
     sizer->Add( m_tree, 1, wxEXPAND, 0 );
     SetSizer( sizer );
+
+    m_contrast->Bind( wxEVT_SLIDER, &DESIGN_BROWSER::onContrast, this );
 
     m_tree->Bind( wxEVT_TREE_SEL_CHANGED, &DESIGN_BROWSER::onTreeSelection, this );
     m_tree->Bind( wxEVT_TREE_ITEM_ACTIVATED, &DESIGN_BROWSER::onTreeActivated, this );
@@ -824,6 +878,10 @@ void DESIGN_BROWSER::followBoard()
 void DESIGN_BROWSER::onPoll( wxTimerEvent& aEvent )
 {
     followBoard();
+
+    // The rest stays dimmed while the selection made here is the editor's selection.
+    if( m_focused && selectionSignature() != m_focusSelection )
+        setFocus( false );
 
     // Rebuilt only while it can be seen; a hidden panel catches up when it is shown again.
     if( m_dirty && IsShownOnScreen() )
@@ -972,9 +1030,15 @@ void DESIGN_BROWSER::selectOnBoard( const std::vector<KIID>& aIds )
 
     toolManager->RunAction( ACTIONS::selectionClear );
 
+    if( items.empty() )
+        setFocus( false );
+
     if( !items.empty() )
     {
         toolManager->RunAction( ACTIONS::selectItems, &items );
+
+        // What was chosen stands out: the rest of the board is dimmed.
+        setFocus( true );
 
         // The items are chosen to be edited: the Inspector (KiCad's Properties panel) is
         // where that happens, so it is opened when it is hidden.  KiCad's own command does
@@ -1141,4 +1205,107 @@ void DESIGN_BROWSER::onView( wxCommandEvent& aEvent )
     // The components of the new view start open.
     m_expanded.insert( wxString::Format( wxS( "/components#%d" ), m_view->GetSelection() ) );
     Rebuild();
+}
+
+
+
+size_t DESIGN_BROWSER::selectionSignature() const
+{
+    TOOL_MANAGER*       toolManager = m_frame->GetToolManager();
+    PCB_SELECTION_TOOL* selectionTool =
+            toolManager ? toolManager->GetTool<PCB_SELECTION_TOOL>() : nullptr;
+
+    if( !selectionTool )
+        return 0;
+
+    size_t signature = selectionTool->GetSelection().GetSize();
+
+    for( EDA_ITEM* item : selectionTool->GetSelection() )
+        signature = signature * 1000003u ^ std::hash<const void*>()( item );
+
+    return signature;
+}
+
+
+void DESIGN_BROWSER::setFocus( bool aFocus )
+{
+    PCB_DRAW_PANEL_GAL* canvas = m_frame->GetCanvas();
+
+    if( !canvas || !canvas->GetView() || !canvas->GetView()->GetPainter() )
+        return;
+
+    KIGFX::RENDER_SETTINGS* settings = canvas->GetView()->GetPainter()->GetSettings();
+    const std::set<int>     focus = { FOCUS_NETCODE };
+    const bool              ours = settings->IsHighlightEnabled()
+                                   && settings->GetHighlightNetCodes() == focus;
+
+    if( aFocus )
+    {
+        m_focusSelection = selectionSignature();
+
+        // Not over nets that KiCad highlights: they already stand out, the rest dimmed.
+        BOARD* board = m_frame->GetBoard();
+
+        if( m_contrast->GetValue() == 0 || ( board && board->IsHighLightNetON() )
+            || ( settings->IsHighlightEnabled() && !ours ) )
+        {
+            m_focused = false;
+            return;
+        }
+
+        m_focused = true;
+
+        if( ours )
+            return;
+
+        std::set<int> nets = focus;
+        settings->SetHighlight( nets, true );
+    }
+    else
+    {
+        m_focused = false;
+
+        // Only the dimming this panel asked for is taken away.
+        if( !ours )
+            return;
+
+        settings->SetHighlight( false );
+    }
+
+    canvas->GetView()->UpdateAllLayersColor();
+    canvas->Refresh();
+}
+
+
+void DESIGN_BROWSER::onContrast( wxCommandEvent& aEvent )
+{
+    const int dimmed = m_contrast->GetValue();
+
+    m_contrastValue->SetLabel( wxString::Format( wxS( "%d%%" ), dimmed ) );
+
+    // KiCad's highlight factor: what is not highlighted keeps this much of its colour.
+    const float factor = 1.0f - dimmed / 100.0f;
+
+    if( APP_SETTINGS_BASE* cfg = m_frame->config() )
+        cfg->m_Graphics.highlight_factor = factor;
+
+    PCB_DRAW_PANEL_GAL* canvas = m_frame->GetCanvas();
+
+    if( !canvas || !canvas->GetView() || !canvas->GetView()->GetPainter() )
+        return;
+
+    KIGFX::RENDER_SETTINGS* settings = canvas->GetView()->GetPainter()->GetSettings();
+
+    settings->SetHighlightFactor( factor );
+
+    // The dimmed and brightened colours are worked out from the factor with the others.
+    settings->LoadColors( m_frame->GetColorSettings() );
+
+    if( dimmed == 0 && m_focused )
+        setFocus( false );
+    else if( dimmed > 0 && !m_focused && m_focusSelection != 0 && selectionSignature() == m_focusSelection )
+        setFocus( true );
+
+    canvas->GetView()->UpdateAllLayersColor();
+    canvas->Refresh();
 }

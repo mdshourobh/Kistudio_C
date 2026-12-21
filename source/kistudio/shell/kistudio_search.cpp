@@ -35,7 +35,8 @@ namespace
 {
 const int    SEARCH_WIDTH_DIP = 210;
 const int    LIST_WIDTH_DIP = 460;
-const size_t MOST_SUGGESTIONS = 10;
+const size_t MOST_SUGGESTIONS = 300;   // matches kept; the list scrolls
+const size_t VISIBLE_SUGGESTIONS = 12; // rows shown at once
 
 
 /**
@@ -94,22 +95,24 @@ public:
     SUGGESTIONS( COMMAND_SEARCH* aSearch, wxWindow* aParent ) :
             wxPopupWindow( aParent, wxBORDER_NONE ),
             m_search( aSearch ),
-            m_selected( 0 )
+            m_selected( 0 ),
+            m_first( 0 )
     {
         SetBackgroundStyle( wxBG_STYLE_PAINT );
 
         Bind( wxEVT_PAINT, &SUGGESTIONS::onPaint, this );
         Bind( wxEVT_MOTION, &SUGGESTIONS::onMotion, this );
         Bind( wxEVT_LEFT_UP, &SUGGESTIONS::onLeftUp, this );
+        Bind( wxEVT_MOUSEWHEEL, &SUGGESTIONS::onWheel, this );
     }
 
     void SetRows( const std::vector<RIBBON_COMMAND>& aRows )
     {
         m_rows = aRows;
         m_selected = 0;
+        m_first = 0;
 
-        SetSize( FromDIP( LIST_WIDTH_DIP ),
-                 2 * margin() + (int) std::max<size_t>( 1, m_rows.size() ) * rowHeight() );
+        SetSize( FromDIP( LIST_WIDTH_DIP ), 2 * margin() + std::max( 1, visibleRows() ) * rowHeight() );
         Refresh();
     }
 
@@ -123,18 +126,60 @@ public:
         const int count = (int) m_rows.size();
 
         m_selected = ( m_selected + aBy % count + count ) % count;
+        keepSelectedInSight();
         Refresh();
+    }
+
+    /// Scroll the list by a number of rows (the mouse wheel, here or over the search box).
+    void Scroll( int aRows )
+    {
+        const int last = std::max( 0, (int) m_rows.size() - visibleRows() );
+        const int first = std::clamp( m_first + aRows, 0, last );
+
+        if( first != m_first )
+        {
+            m_first = first;
+            Refresh();
+        }
     }
 
 private:
     int margin() const { return FromDIP( 5 ); }
     int rowHeight() const { return GetCharHeight() + FromDIP( 12 ); }
+    int scrollBarWidth() const { return scrolls() ? FromDIP( 6 ) : 0; }
+
+    int visibleRows() const
+    {
+        return (int) std::min( m_rows.size(), VISIBLE_SUGGESTIONS );
+    }
+
+    bool scrolls() const { return m_rows.size() > VISIBLE_SUGGESTIONS; }
+
+    void keepSelectedInSight()
+    {
+        if( m_selected < m_first )
+            m_first = m_selected;
+        else if( m_selected >= m_first + visibleRows() )
+            m_first = m_selected - visibleRows() + 1;
+    }
 
     int rowAt( const wxPoint& aPosition ) const
     {
         const int row = ( aPosition.y - margin() ) / rowHeight();
 
-        return aPosition.y >= margin() && row < (int) m_rows.size() ? row : -1;
+        if( aPosition.y < margin() || row >= visibleRows() )
+            return -1;
+
+        const int index = m_first + row;
+        return index < (int) m_rows.size() ? index : -1;
+    }
+
+    void onWheel( wxMouseEvent& aEvent )
+    {
+        const int delta = aEvent.GetWheelDelta() > 0 ? aEvent.GetWheelDelta() : 120;
+        const int steps = aEvent.GetWheelRotation() / delta;
+
+        Scroll( -3 * ( steps == 0 ? ( aEvent.GetWheelRotation() > 0 ? 1 : -1 ) : steps ) );
     }
 
     void onPaint( wxPaintEvent& aEvent )
@@ -164,14 +209,31 @@ private:
             return;
         }
 
-        for( size_t index = 0; index < m_rows.size(); ++index )
+        // How far the list is scrolled: a thin bar at the right.
+        if( scrolls() )
+        {
+            const int    trackHeight = size.y - 2 * margin();
+            const int    count = (int) m_rows.size();
+            const int    thumbHeight = std::max( FromDIP( 16 ), trackHeight * visibleRows() / count );
+            const int    thumbTop = margin() + ( trackHeight - thumbHeight ) * m_first
+                                                   / std::max( 1, count - visibleRows() );
+            const wxRect thumb( size.x - margin() - scrollBarWidth(), thumbTop, scrollBarWidth(),
+                                thumbHeight );
+
+            dc.SetPen( *wxTRANSPARENT_PEN );
+            dc.SetBrush( wxBrush( palette.border ) );
+            dc.DrawRoundedRectangle( thumb, scrollBarWidth() / 2.0 );
+        }
+
+        for( int index = m_first; index < (int) m_rows.size() && index < m_first + visibleRows(); ++index )
         {
             const RIBBON_COMMAND& row = m_rows[index];
-            const wxRect          rect( margin(), margin() + (int) index * rowHeight(),
-                                        size.x - 2 * margin(), rowHeight() );
+            const wxRect          rect( margin(), margin() + ( index - m_first ) * rowHeight(),
+                                        size.x - 2 * margin() - scrollBarWidth() - ( scrolls() ? FromDIP( 3 ) : 0 ),
+                                        rowHeight() );
             const int             middle = rect.y + rect.height / 2;
 
-            if( (int) index == m_selected )
+            if( index == m_selected )
             {
                 dc.SetPen( *wxTRANSPARENT_PEN );
                 dc.SetBrush( wxBrush( palette.accentSoft ) );
@@ -238,6 +300,7 @@ private:
     COMMAND_SEARCH*             m_search;
     std::vector<RIBBON_COMMAND> m_rows;
     int                         m_selected;
+    int                         m_first; ///< the row shown at the top
 };
 } // namespace KISTUDIO
 
@@ -267,6 +330,21 @@ COMMAND_SEARCH::COMMAND_SEARCH( RIBBON* aRibbon ) :
     m_text->Bind( wxEVT_KEY_DOWN, &COMMAND_SEARCH::onKey, this );
     m_text->Bind( wxEVT_SET_FOCUS, &COMMAND_SEARCH::onFocus, this );
     m_text->Bind( wxEVT_KILL_FOCUS, &COMMAND_SEARCH::onLoseFocus, this );
+    m_text->Bind( wxEVT_MOUSEWHEEL,
+                  [this]( wxMouseEvent& aEvent )
+                  {
+                      // While the list is open the wheel scrolls it, wherever the pointer is
+                      // (Windows gives the wheel to the window with the keyboard).
+                      if( m_suggestions && m_suggestions->IsShown() )
+                      {
+                          const int delta = aEvent.GetWheelDelta() > 0 ? aEvent.GetWheelDelta() : 120;
+                          const int steps = aEvent.GetWheelRotation() / delta;
+                          m_suggestions->Scroll( -3 * ( steps == 0 ? ( aEvent.GetWheelRotation() > 0 ? 1 : -1 ) : steps ) );
+                          return;
+                      }
+
+                      aEvent.Skip();
+                  } );
     Bind( wxEVT_SIZE, &COMMAND_SEARCH::onSize, this );
 }
 
@@ -406,6 +484,18 @@ void COMMAND_SEARCH::onKey( wxKeyEvent& aEvent )
     case WXK_UP:
         if( open )
             m_suggestions->Step( -1 );
+
+        return;
+
+    case WXK_PAGEDOWN:
+        if( open )
+            m_suggestions->Step( (int) VISIBLE_SUGGESTIONS - 1 );
+
+        return;
+
+    case WXK_PAGEUP:
+        if( open )
+            m_suggestions->Step( 1 - (int) VISIBLE_SUGGESTIONS );
 
         return;
 

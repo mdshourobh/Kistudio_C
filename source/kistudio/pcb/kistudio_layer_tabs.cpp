@@ -34,6 +34,12 @@
 #include <settings/common_settings.h>
 #include <view/view.h>
 #include <widgets/appearance_controls.h>
+#include <hotkeys_basic.h>
+#include <tool/actions.h>
+#include <tool/tool_action.h>
+#include <tool/tool_interactive.h>
+#include <tool/tool_manager.h>
+#include <tools/pcb_actions.h>
 
 #include <wx/dcbuffer.h>
 #include <wx/evtloop.h>
@@ -56,6 +62,83 @@ bool mainLoopIdle()
 
     return loop && loop->IsMain() && !loop->IsYielding();
 }
+
+// The strip's commands as KiCad actions: their shortcuts are listed and can be changed in
+// Preferences > Hotkeys, like KiCad's own.  Their names start with "pcbnew." so that they
+// are among the PCB editor's commands there.  Their texts are plain: KiCad translates an
+// action's texts when it shows them.
+TOOL_ACTION g_layerPrevAll( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.KiStudioLayerTabs.previousLayer" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( '[' )
+        .FriendlyName( ( "Previous Layer (all layers)" ) )
+        .Tooltip( ( "Make the previous layer of the layer tabs active, copper or not" ) ) );
+
+TOOL_ACTION g_layerNextAll( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.KiStudioLayerTabs.nextLayer" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( ']' )
+        .FriendlyName( ( "Next Layer (all layers)" ) )
+        .Tooltip( ( "Make the next layer of the layer tabs active, copper or not" ) ) );
+
+TOOL_ACTION g_otherLayersLessOpaque( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.KiStudioLayerTabs.otherLayersLessOpaque" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( MD_ALT + '[' )
+        .FriendlyName( ( "Other Layers More Transparent" ) )
+        .Tooltip( ( "Step the opacity of the layers other than the active one down: 100, 75, "
+                     "50, 25, 0 %" ) ) );
+
+TOOL_ACTION g_otherLayersMoreOpaque( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.KiStudioLayerTabs.otherLayersMoreOpaque" )
+        .Scope( AS_GLOBAL )
+        .DefaultHotkey( MD_ALT + ']' )
+        .FriendlyName( ( "Other Layers More Opaque" ) )
+        .Tooltip( ( "Step the opacity of the layers other than the active one up" ) ) );
+
+
+/// The shortcut of an action as text, for a tooltip: " (Alt+[)", or nothing.
+wxString shortcutOf( const TOOL_ACTION& aAction )
+{
+    const int key = aAction.GetHotKey();
+
+    return key ? wxString::Format( wxS( " (%s)" ), KeyNameFromKeyCode( key ) ) : wxString();
+}
+
+
+/// Carries the actions above to the strip.  A tool of the PCB editor's tool manager,
+/// added after KiCad's own tools.
+class LAYER_TABS_TOOL : public TOOL_INTERACTIVE
+{
+public:
+    explicit LAYER_TABS_TOOL( LAYER_TABS* aTabs ) :
+            TOOL_INTERACTIVE( "kistudio.LayerTabsTool" ),
+            m_tabs( aTabs )
+    {
+    }
+
+    void Reset( RESET_REASON aReason ) override {}
+
+    /// The tool manager reads the transitions when its tools are reset; this one is added
+    /// after that, so it asks for them itself once.
+    void Start() { setTransitions(); }
+
+    void setTransitions() override
+    {
+        Go( &LAYER_TABS_TOOL::previousLayer, g_layerPrevAll.MakeEvent() );
+        Go( &LAYER_TABS_TOOL::nextLayer, g_layerNextAll.MakeEvent() );
+        Go( &LAYER_TABS_TOOL::lessOpaque, g_otherLayersLessOpaque.MakeEvent() );
+        Go( &LAYER_TABS_TOOL::moreOpaque, g_otherLayersMoreOpaque.MakeEvent() );
+    }
+
+private:
+    int previousLayer( const TOOL_EVENT& aEvent ) { m_tabs->StepActiveLayer( -1 ); return 0; }
+    int nextLayer( const TOOL_EVENT& aEvent ) { m_tabs->StepActiveLayer( 1 ); return 0; }
+    int lessOpaque( const TOOL_EVENT& aEvent ) { m_tabs->StepOtherLayersOpacity( 1 ); return 0; }
+    int moreOpaque( const TOOL_EVENT& aEvent ) { m_tabs->StepOtherLayersOpacity( -1 ); return 0; }
+
+    LAYER_TABS* m_tabs;
+};
 } // namespace
 
 
@@ -194,7 +277,11 @@ void LAYER_TABS::layout( wxDC& aDc )
 
     m_singleLayerRect = wxRect( x, margin, aDc.GetTextExtent( wxS( "LS" ) ).x + FromDIP( 16 ),
                                 buttonHeight );
-    x = m_singleLayerRect.GetRight() + 1 + FromDIP( 8 );
+    x = m_singleLayerRect.GetRight() + 1 + gap;
+
+    m_stackupRect = wxRect( x, margin, aDc.GetTextExtent( _( "Stackup" ) ).x + FromDIP( 16 ),
+                            buttonHeight );
+    x = m_stackupRect.GetRight() + 1 + FromDIP( 8 );
 
     for( wxRect& arrow : m_leftArrows )
     {
@@ -267,6 +354,9 @@ LAYER_TABS::PART LAYER_TABS::partAt( const wxPoint& aPosition, int& aTab ) const
     if( m_singleLayerRect.Contains( aPosition ) )
         return PART::SINGLE_LAYER;
 
+    if( m_stackupRect.Contains( aPosition ) )
+        return PART::STACKUP;
+
     if( m_leftArrows[0].Contains( aPosition ) || m_rightArrows[0].Contains( aPosition ) )
         return PART::PREVIOUS;
 
@@ -300,17 +390,32 @@ wxString LAYER_TABS::tipFor( PART aPart ) const
         return _( "Colour of the active layer" );
 
     case PART::OPACITY:
-        return _( "Opacity of the layers other than the active one.  Click to step down "
-                  "(100, 75, 50, 25, 0 %), right-click to step back up." );
+        return wxString::Format( _( "Opacity of the layers other than the active one.  Click "
+                                    "to step down (100, 75, 50, 25, 0 %%)%s, right-click to "
+                                    "step back up%s.  %s cycles normal, dimmed and hidden." ),
+                                 shortcutOf( g_otherLayersLessOpaque ),
+                                 shortcutOf( g_otherLayersMoreOpaque ),
+                                 KeyNameFromKeyCode( ACTIONS::highContrastModeCycle.GetHotKey() ) );
 
     case PART::SINGLE_LAYER:
         return _( "Show the active layer only" );
 
+    case PART::STACKUP:
+        return _( "The layer stack: Board Setup > Board Stackup > Physical Stackup (number of "
+                  "copper layers, thicknesses, materials).  The layers' names and which are in "
+                  "use are on the Board Editor Layers page next to it." );
+
     case PART::PREVIOUS:
-        return _( "Make the previous layer active" );
+        return wxString::Format( _( "Make the previous layer active%s.  %s goes to the previous "
+                                    "copper layer." ),
+                                 shortcutOf( g_layerPrevAll ),
+                                 KeyNameFromKeyCode( PCB_ACTIONS::layerPrev.GetHotKey() ) );
 
     case PART::NEXT:
-        return _( "Make the next layer active" );
+        return wxString::Format( _( "Make the next layer active%s.  %s goes to the next copper "
+                                    "layer." ),
+                                 shortcutOf( g_layerNextAll ),
+                                 KeyNameFromKeyCode( PCB_ACTIONS::layerNext.GetHotKey() ) );
 
     case PART::TAB:
         return _( "Click to make the layer active, right-click to show or hide it, scroll to "
@@ -450,6 +555,7 @@ void LAYER_TABS::onPaint( wxPaintEvent& aEvent )
     drawButton( dc, m_opacityRect, PART::OPACITY, m_otherOpacity > 0 && m_otherOpacity < 100,
                 wxString::Format( wxS( "%d%%" ), m_otherOpacity ) );
     drawButton( dc, m_singleLayerRect, PART::SINGLE_LAYER, m_otherOpacity == 0, wxS( "LS" ) );
+    drawButton( dc, m_stackupRect, PART::STACKUP, false, _( "Stackup" ) );
 
     for( const auto* arrows : { &m_leftArrows, &m_rightArrows } )
     {
@@ -509,7 +615,7 @@ void LAYER_TABS::setOtherLayersOpacity( int aPercent )
 }
 
 
-void LAYER_TABS::stepOtherLayersOpacity( int aDirection )
+void LAYER_TABS::StepOtherLayersOpacity( int aDirection )
 {
     const int current = otherLayersOpacity();
 
@@ -543,7 +649,7 @@ void LAYER_TABS::stepOtherLayersOpacity( int aDirection )
 }
 
 
-void LAYER_TABS::stepActiveLayer( int aDirection )
+void LAYER_TABS::StepActiveLayer( int aDirection )
 {
     if( m_tabs.empty() )
         return;
@@ -572,10 +678,11 @@ void LAYER_TABS::onLeftDown( wxMouseEvent& aEvent )
 
     switch( partAt( aEvent.GetPosition(), tab ) )
     {
-    case PART::OPACITY:      stepOtherLayersOpacity( 1 );                             break;
+    case PART::OPACITY:      StepOtherLayersOpacity( 1 );                             break;
     case PART::SINGLE_LAYER: setOtherLayersOpacity( m_otherOpacity == 0 ? 100 : 0 );  break;
-    case PART::PREVIOUS:     stepActiveLayer( -1 );                                   break;
-    case PART::NEXT:         stepActiveLayer( 1 );                                    break;
+    case PART::STACKUP:      ShowStackup();                                           return;
+    case PART::PREVIOUS:     StepActiveLayer( -1 );                                   break;
+    case PART::NEXT:         StepActiveLayer( 1 );                                    break;
     case PART::TAB:          m_frame->SetActiveLayer( m_tabs[tab].layer );            break;
     default:                                                                          break;
     }
@@ -597,7 +704,7 @@ void LAYER_TABS::onRightDown( wxMouseEvent& aEvent )
 
     if( part == PART::OPACITY )
     {
-        stepOtherLayersOpacity( -1 );
+        StepOtherLayersOpacity( -1 );
     }
     else if( part == PART::TAB )
     {
@@ -681,4 +788,29 @@ void LAYER_TABS::onPollTimer( wxTimerEvent& aEvent )
 
     if( readBoardState() )
         Refresh();
+}
+
+
+void LAYER_TABS::ShowStackup()
+{
+    // Once the click is over: the dialog waits for the user.
+    CallAfter(
+            [this]()
+            {
+                m_frame->ShowBoardSetupDialog( _( "Physical Stackup" ) );
+            } );
+}
+
+
+void KISTUDIO::RegisterLayerTabsTool( PCB_EDIT_FRAME* aFrame, LAYER_TABS* aTabs )
+{
+    TOOL_MANAGER* toolManager = aFrame ? aFrame->GetToolManager() : nullptr;
+
+    if( !toolManager || !aTabs || toolManager->FindTool( "kistudio.LayerTabsTool" ) )
+        return;
+
+    LAYER_TABS_TOOL* tool = new LAYER_TABS_TOOL( aTabs );
+
+    toolManager->RegisterTool( tool );
+    tool->Start();
 }

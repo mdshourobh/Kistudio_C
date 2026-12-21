@@ -39,7 +39,8 @@ namespace KISTUDIO
  * makes a layer the active one and a right-click shows or hides it.  To the left of the
  * tabs are the active layer's colour, a button that steps the opacity of the other layers
  * (KiCad's "inactive layers" display mode: normal, dimmed by the preferred amount, hidden)
- * and the "LS" box for showing the active layer only.  A pair of arrows at each end of the
+ * the "LS" box for showing the active layer only and a button that opens the physical
+ * stackup in Board Setup.  A pair of arrows at each end of the
  * tabs makes the previous or the next layer active, going round from the last layer to
  * the first.
  *
@@ -55,6 +56,16 @@ public:
 
     int GetPreferredHeight() const;
 
+    /// Make the layers other than the active one more (aDirection > 0) or less
+    /// transparent, one step of the opacity button (also the shortcuts Alt+[ and Alt+]).
+    void StepOtherLayersOpacity( int aDirection );
+
+    /// Make the previous or next layer of the strip active, going round (also [ and ]).
+    void StepActiveLayer( int aDirection );
+
+    /// Open Board Setup on the physical stackup.
+    void ShowStackup();
+
 private:
     enum class PART
     {
@@ -62,6 +73,7 @@ private:
         SWATCH,
         OPACITY,
         SINGLE_LAYER,
+        STACKUP,
         PREVIOUS,
         NEXT,
         TAB
@@ -91,8 +103,6 @@ private:
     /// How much of their own colour the layers other than the active one show, in percent.
     int  otherLayersOpacity() const;
     void setOtherLayersOpacity( int aPercent );
-    void stepOtherLayersOpacity( int aDirection );
-    void stepActiveLayer( int aDirection );
 
     void onPaint( wxPaintEvent& aEvent );
     void onLeftDown( wxMouseEvent& aEvent );
@@ -111,6 +121,7 @@ private:
     wxRect                m_swatchRect;
     wxRect                m_opacityRect;
     wxRect                m_singleLayerRect;
+    wxRect                m_stackupRect;
     std::array<wxRect, 2> m_leftArrows;   ///< previous, next
     std::array<wxRect, 2> m_rightArrows;  ///< previous, next
     int                   m_tabsStart;    ///< x of the scrolled tab area
@@ -123,6 +134,10 @@ private:
     bool                  m_needScrollToActive;
     wxTimer               m_pollTimer;
 };
+
+/// The strip's commands as KiCad actions, so that they have shortcuts that can be changed
+/// in Preferences > Hotkeys.  Called once for the PCB editor's tool manager.
+void RegisterLayerTabsTool( PCB_EDIT_FRAME* aFrame, LAYER_TABS* aTabs );
 
 } // namespace KISTUDIO
 
