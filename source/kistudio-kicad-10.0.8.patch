@@ -2229,15 +2229,37 @@ index 3326652b98..4b851bdafd 100644
      else if( aEvent.IsAction( &KICAD_MANAGER_ACTIONS::convertImage ) )
 diff --git a/kistudio/CHANGELOG.md b/kistudio/CHANGELOG.md
 new file mode 100644
-index 0000000000..0f5ff4ad75
+index 0000000000..3f760878a4
 --- /dev/null
 +++ b/kistudio/CHANGELOG.md
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,297 @@
 +# KiStudio changes
 +
 +The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux launcher,
 +the packages and the installers take it from there. Every delivered change raises it:
 +the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
++
++## 0.13.0
++
++PCB and schematic editors (docked property dialogs):
++- A properties dialog that is higher than the room in the panel column is docked all the
++  same: the dock shows as much of it as the column has (at least 260 DIP) with a scroll bar,
++  and the mouse wheel over the dialog scrolls it. Before, such a dialog opened as a window of
++  its own, which on monitors of smaller height (1080p) was the rule for the footprint and pad
++  dialogs.
++- A docked dialog that KiCad moves (KiCad keeps a dialog inside the work area of its
++  monitor, with coordinates that are the dock's and not the screen's once the dock is on a
++  second monitor, as with **Span**) is put back in the dock at once.
++- Every decision of the dock not to dock a dialog, or to let one go, is noted with the sizes
++  it saw in `kistudio-dialog-dock.log` in the temporary folder (`%TEMP%` on Windows).
++
++Windows installer:
++- **Code signing.** `build-windows.ps1` signs every program and library and the installer when
++  a certificate is given: `-SignPfx <file> -SignPassword <password>` (or the environment
++  variables `KISTUDIO_SIGN_PFX` / `KISTUDIO_SIGN_PASSWORD`), or `-SignCommand "<command>"`
++  (`KISTUDIO_SIGN_COMMAND`) for a tool that signs a file given as `$f` (Azure Trusted Signing,
++  a hardware token, SignPath). Without one, the programs are unsigned as before, and Windows
++  SmartScreen warns about an unknown publisher on a PC that has not seen the installer.
 +
 +## 0.12.2
 +
@@ -2837,10 +2859,10 @@ index 0000000000..c0a99684d5
 +endif()
 diff --git a/kistudio/README.md b/kistudio/README.md
 new file mode 100644
-index 0000000000..2234d8d5bc
+index 0000000000..118cabe6cc
 --- /dev/null
 +++ b/kistudio/README.md
-@@ -0,0 +1,1003 @@
+@@ -0,0 +1,1016 @@
 +# KiStudio shell
 +
 +A thin layer on top of stock KiCad that gives its programs a ribbon interface and presents
@@ -3703,6 +3725,19 @@ index 0000000000..2234d8d5bc
 +  KiCad. Setup also makes the user's folders under `Documents\KiCad\<series>`, as KiCad
 +  does when it starts. The uninstaller removes the link itself and never what it leads
 +  to, the variables only when they name this installation, and never the user's folders.
++- **Signing.** With a certificate, `build-windows.ps1` signs every program and library
++  (`*.exe`, `*.dll`, `*.pyd`) and the installer with its uninstaller: `-SignPfx <file>
++  -SignPassword <password>` (or the environment variables `KISTUDIO_SIGN_PFX` and
++  `KISTUDIO_SIGN_PASSWORD`; signtool of the Windows SDK, SHA-256, timestamped at
++  `-TimestampUrl`), or `-SignCommand "<command with $f>"` (`KISTUDIO_SIGN_COMMAND`) for a
++  certificate that is not a file: Azure Trusted Signing, a hardware token, SignPath. The
++  installer is signed through Inno Setup's sign tool (`<Work>\sign.cmd`, which has the
++  command). Without a certificate nothing is signed and Windows SmartScreen says "unknown
++  publisher" on a PC that has not seen the installer; a self-signed certificate does not
++  change that, only one from a certificate authority does (an OV code-signing certificate,
++  about 200–400 USD a year, builds reputation over some weeks; an EV one or Azure Trusted
++  Signing, about 10 USD a month, is trusted at once; SignPath signs open source projects
++  for free).
 +
 +  MCP servers find KiStudio as follows: mixelpixx's KiCAD-MCP-Server through
 +  `KICAD_PYTHON` (and the uninstall entry, whose name contains "KiCad"); lamaalrajih's
@@ -3846,11 +3881,11 @@ index 0000000000..2234d8d5bc
 +desktop's light/dark setting while running; translations of the new strings.
 diff --git a/kistudio/VERSION.txt b/kistudio/VERSION.txt
 new file mode 100644
-index 0000000000..26acbf080b
+index 0000000000..54d1a4f2a4
 --- /dev/null
 +++ b/kistudio/VERSION.txt
 @@ -0,0 +1 @@
-+0.12.2
++0.13.0
 diff --git a/kistudio/packaging/deb/build-deb.sh b/kistudio/packaging/deb/build-deb.sh
 new file mode 100755
 index 0000000000..3c0c9e2c1b
@@ -4359,10 +4394,10 @@ index 0000000000..ebd1b0f686
 +"{0} files, {1:N0} MB in {2}" -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB), $Install
 diff --git a/kistudio/packaging/windows/build-windows.ps1 b/kistudio/packaging/windows/build-windows.ps1
 new file mode 100644
-index 0000000000..b7fbe0328d
+index 0000000000..f01ad4cd0c
 --- /dev/null
 +++ b/kistudio/packaging/windows/build-windows.ps1
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,361 @@
 +<#
 +.SYNOPSIS
 +    Builds KiStudio for Windows from source and makes its installer.
@@ -4402,13 +4437,42 @@ index 0000000000..b7fbe0328d
 +
 +.PARAMETER NoTools
 +    Do not install missing tools with winget; fail when one is missing.
++
++.PARAMETER SignPfx
++    A code-signing certificate with its private key (.pfx), with which every program and
++    library of KiStudio and the installer are signed (signtool of the Windows SDK, SHA-256,
++    timestamped).  Also taken from the environment variable KISTUDIO_SIGN_PFX.  Without a
++    certificate nothing is signed, and Windows SmartScreen warns about an unknown
++    publisher on a PC that has not seen the installer before.  A self-signed certificate
++    does not stop that warning: only one from a certificate authority does (an OV or EV
++    code-signing certificate, Azure Trusted Signing, or SignPath's free signing of open
++    source projects).
++
++.PARAMETER SignPassword
++    The password of the .pfx file.  Also KISTUDIO_SIGN_PASSWORD.  (The signing command,
++    password included, is written to <Work>\sign.cmd for Inno Setup; keep <Work> without
++    spaces and private.)
++
++.PARAMETER SignCommand
++    Instead of a .pfx: a command that signs one file, with $f where the file's path goes,
++    for a certificate that is not a file (Azure Trusted Signing, a hardware token, SignPath).
++    Example: signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /sha1 <thumbprint> $f
++    Also KISTUDIO_SIGN_COMMAND.
++
++.PARAMETER TimestampUrl
++    The RFC 3161 timestamp server used with -SignPfx.  Default: http://timestamp.digicert.com
++    (also KISTUDIO_SIGN_TIMESTAMP).
 +#>
 +param(
 +    [string]$Work = "C:\kistudio-build",
 +    [string]$Patch,
 +    [string]$Source,
 +    [switch]$NoInstaller,
-+    [switch]$NoTools
++    [switch]$NoTools,
++    [string]$SignPfx = $env:KISTUDIO_SIGN_PFX,
++    [string]$SignPassword = $env:KISTUDIO_SIGN_PASSWORD,
++    [string]$SignCommand = $env:KISTUDIO_SIGN_COMMAND,
++    [string]$TimestampUrl = $env:KISTUDIO_SIGN_TIMESTAMP
 +)
 +
 +$ErrorActionPreference = "Stop"
@@ -4446,6 +4510,52 @@ index 0000000000..b7fbe0328d
 +    if ($LASTEXITCODE -ne 0) {
 +        Get-Content $Log -Tail 30
 +        throw "Failed (exit code $LASTEXITCODE); the whole output is in $Log"
++    }
++}
++
++# --- code signing ------------------------------------------------------------------------------
++# The command that signs one file, with $f for the file, or nothing when there is no
++# certificate.  Inno Setup takes the same command for the installer.
++if (-not $TimestampUrl) { $TimestampUrl = "http://timestamp.digicert.com" }
++$signCommandLine = $null
++
++if ($SignCommand) {
++    if ($SignCommand -notmatch '\$f') { throw "-SignCommand needs `$f where the file to sign goes." }
++    $signCommandLine = $SignCommand
++} elseif ($SignPfx) {
++    if (-not (Test-Path $SignPfx)) { throw "The certificate $SignPfx is not found." }
++    $signtoolPlaces = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory -ErrorAction SilentlyContinue |
++        Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName "x64" }
++    $signtool = Find-Program "signtool.exe" $signtoolPlaces
++    if (-not $signtool) { throw "signtool.exe (Windows SDK) is not found; install the Windows 10/11 SDK with the Build Tools, or give -SignCommand." }
++    $pfx = (Resolve-Path $SignPfx).Path
++    $signCommandLine = "`"$signtool`" sign /fd SHA256 /tr `"$TimestampUrl`" /td SHA256 /d `"KiStudio`" /f `"$pfx`""
++    if ($SignPassword) { $signCommandLine += " /p `"$SignPassword`"" }
++    $signCommandLine += " `$f"
++}
++
++# Inno Setup is given the same command through a small batch file (Work\sign.cmd), which
++# keeps the quoting simple on its command line.
++$signBatch = $null
++if ($signCommandLine) {
++    New-Item -ItemType Directory -Force -Path $Work | Out-Null
++    $signBatch = "$Work\sign.cmd"
++    @("@echo off", $signCommandLine.Replace('$f', '%1')) | Set-Content -Path $signBatch -Encoding ASCII
++}
++
++function Sign-Files {
++    # Signs files with the command above, a few at a time; nothing without a certificate.
++    param([string[]]$Files)
++    if (-not $signCommandLine -or -not $Files) { return }
++    $toSign = @($Files | Where-Object { (Get-AuthenticodeSignature $_).Status -ne "Valid" })
++    Write-Host ("Signing {0} files ({1} already signed)" -f $toSign.Count, ($Files.Count - $toSign.Count))
++    foreach ($file in $toSign) {
++        $command = $signCommandLine.Replace('$f', "`"$file`"")
++        cmd /c "$command >nul 2>&1"
++        if ($LASTEXITCODE -ne 0) {
++            cmd /c "$command"
++            throw "Signing failed for $file (exit code $LASTEXITCODE)."
++        }
 +    }
 +}
 +
@@ -4551,6 +4661,13 @@ index 0000000000..b7fbe0328d
 +Invoke-InBuildEnvironment "cmake --install `"$Work\build`"" "$Work\logs\install.log"
 +& "$Source\kistudio\packaging\windows\assemble-runtime.ps1" -Install "$Work\install" -Vcpkg "$Work\build\vcpkg_installed\$triplet"
 +
++if ($signCommandLine) {
++    Step "Sign programs and libraries"
++    Sign-Files (Get-ChildItem "$Work\install" -Recurse -Include *.exe, *.dll, *.pyd | ForEach-Object { $_.FullName })
++} else {
++    Write-Host "Not signed: no certificate was given (-SignPfx or -SignCommand); see Get-Help for the choices." -ForegroundColor Yellow
++}
++
 +Write-Host ("Built: KiStudio $kistudioVersion, KiCad " + (& "$Work\install\bin\kicad-cli.exe" version))
 +
 +if ($NoInstaller) { return }
@@ -4632,9 +4749,12 @@ index 0000000000..b7fbe0328d
 +if (-not $iscc) { throw "Inno Setup is not found." }
 +
 +New-Item -ItemType Directory -Force -Path "$Work\dist" | Out-Null
++$signArguments = @()
++if ($signBatch) { $signArguments = @("/Skistudio=$signBatch `$f", "/DSignTool=1") }
 +& $iscc /Qp "/DKiStudioVersion=$kistudioVersion" "/DKiCadVersion=$kicadVersion" "/DSourceDir=$Work\install" `
 +        "/DPythonVersion=$pythonVersion" "/DContentsFile=$contents" `
 +        "/DLibrariesDir=$Work\libraries" "/DLicenseDir=$Source" "/DOutputDir=$Work\dist" `
++        @signArguments `
 +        "$Source\kistudio\packaging\windows\kistudio.iss"
 +if ($LASTEXITCODE -ne 0) { throw "The installer could not be made." }
 +
@@ -4693,10 +4813,10 @@ index 0000000000..740ada1916
 +@KISTUDIO_INCLUDED_RC@
 diff --git a/kistudio/packaging/windows/kistudio.iss b/kistudio/packaging/windows/kistudio.iss
 new file mode 100644
-index 0000000000..7131b2cd8d
+index 0000000000..04fa49b920
 --- /dev/null
 +++ b/kistudio/packaging/windows/kistudio.iss
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,528 @@
 +; KiStudio for Windows: the installer (Inno Setup 6).
 +;
 +; Compile with ISCC, giving it where things are:
@@ -4760,6 +4880,12 @@ index 0000000000..7131b2cd8d
 +ChangesEnvironment=yes
 +ChangesAssociations=yes
 +CloseApplications=yes
++; Signed when build-windows.ps1 is given a certificate: it defines the sign tool "kistudio"
++; on ISCC's command line (/Skistudio=<command with $f>) and SignTool here.
++#ifdef SignTool
++SignTool=kistudio
++SignedUninstaller=yes
++#endif
 +; What is installed, listed before anything is chosen (made by build-windows.ps1).
 +#ifdef ContentsFile
 +InfoBeforeFile={#ContentsFile}
@@ -10724,10 +10850,10 @@ index 0000000000..b4ac4ca594
 +#endif // KISTUDIO_CANVAS_H
 diff --git a/kistudio/shell/kistudio_dialog_dock.cpp b/kistudio/shell/kistudio_dialog_dock.cpp
 new file mode 100644
-index 0000000000..f29874528c
+index 0000000000..0931ec3b48
 --- /dev/null
 +++ b/kistudio/shell/kistudio_dialog_dock.cpp
-@@ -0,0 +1,1006 @@
+@@ -0,0 +1,1259 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -10765,6 +10891,8 @@ index 0000000000..f29874528c
 +#include <wx/filename.h>
 +#include <wx/longlong.h>
 +#include <wx/panel.h>
++#include <wx/scrolbar.h>
++#include <wx/settings.h>
 +#include <wx/sizer.h>
 +#include <wx/timer.h>
 +#include <wx/toplevel.h>
@@ -10791,6 +10919,13 @@ index 0000000000..f29874528c
 +// and below it, in DIPs.  A dialog that does not leave this opens as a pop-up window.
 +const int MIN_CANVAS_WIDTH = 320;
 +const int MIN_COLUMN_REST = 150;
++
++// A dialog higher than the room in the column is docked all the same and scrolled in the
++// dock, as long as the dock can be this high, in DIPs.
++const int MIN_SCROLLED_HEIGHT = 260;
++
++// What one turn of the mouse wheel scrolls a docked dialog by, in DIPs.
++const int WHEEL_STEP = 48;
 +
 +// A click elsewhere in the editor finishes the dialog and is then made again where it
 +// was: this long after the dock has gone, and only if the pointer has stayed this near.
@@ -10831,6 +10966,20 @@ index 0000000000..f29874528c
 +    const wxSize minimum = aDialog->GetMinSize();
 +
 +    return wxSize( std::max( best.x, minimum.x ), std::max( best.y, minimum.y ) );
++}
++
++
++/// A line about a decision of the dock, in kistudio-dialog-dock.log in the temporary
++/// folder: why a dialog was not docked, or stopped being.  The file starts over when it
++/// has grown large.
++void noteDock( const wxString& aWhat )
++{
++    wxFileName log( wxFileName::GetTempDir(), wxS( "kistudio-dialog-dock.log" ) );
++    wxULongLong size = log.GetSize();
++    wxFFile     file( log.GetFullPath(), size != wxInvalidSize && size > 512 * 1024 ? wxS( "w" ) : wxS( "a" ) );
++
++    if( file.IsOpened() )
++        file.Write( wxDateTime::Now().FormatISOCombined( ' ' ) + wxS( "  " ) + aWhat + wxS( "\n" ) );
 +}
 +
 +
@@ -10914,11 +11063,33 @@ index 0000000000..f29874528c
 +            m_refused( 0 ),
 +            m_unreachableTicks( 0 ),
 +            m_rewatched( false ),
-+            m_columnWidth( -1 )
++            m_columnWidth( -1 ),
++            m_scrollBar( nullptr ),
++            m_scrollOffset( 0 ),
++            m_scrollRange( 0 ),
++            m_scrollThumb( 0 )
 +    {
 +        Hide();
 +        SetName( wxS( "KiStudioDialogDock" ) );
 +        SetBackgroundColour( Theme().surface );
++
++        // For a dialog higher than the dock.
++        m_scrollBar = new wxScrollBar( this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
++                                       wxSB_VERTICAL );
++        m_scrollBar->Hide();
++
++        m_scrollBar->Bind( wxEVT_SCROLL_TOP, &DIALOG_DOCK::onScroll, this );
++        m_scrollBar->Bind( wxEVT_SCROLL_BOTTOM, &DIALOG_DOCK::onScroll, this );
++        m_scrollBar->Bind( wxEVT_SCROLL_LINEUP, &DIALOG_DOCK::onScroll, this );
++        m_scrollBar->Bind( wxEVT_SCROLL_LINEDOWN, &DIALOG_DOCK::onScroll, this );
++        m_scrollBar->Bind( wxEVT_SCROLL_PAGEUP, &DIALOG_DOCK::onScroll, this );
++        m_scrollBar->Bind( wxEVT_SCROLL_PAGEDOWN, &DIALOG_DOCK::onScroll, this );
++        m_scrollBar->Bind( wxEVT_SCROLL_THUMBTRACK, &DIALOG_DOCK::onScroll, this );
++        m_scrollBar->Bind( wxEVT_SCROLL_THUMBRELEASE, &DIALOG_DOCK::onScroll, this );
++        m_scrollBar->Bind( wxEVT_SCROLL_CHANGED, &DIALOG_DOCK::onScroll, this );
++
++        // A turn of the wheel that nothing in the dialog takes comes up to the dock.
++        Bind( wxEVT_MOUSEWHEEL, &DIALOG_DOCK::onWheel, this );
 +
 +        m_timer.SetOwner( this );
 +        Bind( wxEVT_TIMER, &DIALOG_DOCK::onTimer, this, m_timer.GetId() );
@@ -10950,7 +11121,7 @@ index 0000000000..f29874528c
 +        if( m_dialog )
 +        {
 +            if( m_presented )
-+                m_dialog->Unbind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
++                unbindDialog();
 +
 +            EMBED::Release( m_dialog );
 +        }
@@ -10981,9 +11152,15 @@ index 0000000000..f29874528c
 +        const wxSize need = smallestSizeOf( dialog );
 +
 +        if( !hasWidthFor( need.x ) )
++        {
++            noteDock( wxS( "not docked, no width: " ) + describe( dialog, need ) );
 +            return false;
++        }
 +
 +        m_undecided = !hasHeightFor( need.y );
++
++        if( m_undecided )
++            noteDock( wxS( "height to be decided: " ) + describe( dialog, need ) );
 +
 +        // A dialog that was closed but not deleted goes back to being an ordinary window.
 +        if( m_dialog && m_dialog != dialog )
@@ -11035,6 +11212,7 @@ index 0000000000..f29874528c
 +            return;
 +        }
 +
++        noteDock( wxS( "made a window of its own, no room once ready: " ) + describe( m_dialog, need ) );
 +        popOut();
 +    }
 +
@@ -11058,7 +11236,7 @@ index 0000000000..f29874528c
 +        place.y = frame.y + std::max( 0, ( frame.height - place.height ) / 2 );
 +
 +        if( m_presented )
-+            dialog->Unbind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
++            unbindDialog();
 +
 +        // Nothing is asked of the dialog any more.
 +        m_finishing = false;
@@ -11085,7 +11263,9 @@ index 0000000000..f29874528c
 +        const wxSize have = GetSize();
 +        const int    slack = FromDIP( 6 );
 +
-+        return have.x + slack >= need.x && have.y + slack >= need.y;
++        // Scrolled, a dialog needs only part of its height in sight.
++        return have.x + slack >= need.x + scrollBarWidthFor( need )
++               && have.y + slack >= std::min( need.y, FromDIP( MIN_SCROLLED_HEIGHT ) );
 +    }
 +
 +    /// Make room for the dialog and show it in the dock.  Called when the toolkit shows
@@ -11107,25 +11287,33 @@ index 0000000000..f29874528c
 +
 +        const wxSize need = smallestSizeOf( m_dialog );
 +
++        // All the height the dialog needs when the column has it; otherwise what the
++        // column can give, and the dialog is scrolled in the dock.
++        const wxSize size( need.x + scrollBarWidthFor( need ), dockHeightFor( need.y ) );
++
 +        placeUnderTopPanel( *manager, pane );
-+        pane.Caption( m_dialog->GetTitle() ).MinSize( need ).BestSize( need ).Show();
++        pane.Caption( m_dialog->GetTitle() ).MinSize( size ).BestSize( size ).Show();
 +        manager->Update();
 +
 +        m_presented = true;
 +        m_origin = GetScreenPosition();
++        m_scrollOffset = 0;
 +
 +        // The dialog takes the size of the dock before it sets up what is in it, and
 +        // keeps it: KiCad restores a dialog's last position and size right after showing
 +        // it.  Left alone, the dialog would be laid out for that size and again for the
 +        // dock's once its controls are in use (a table that is resized then closes the
-+        // cell that is being edited).
++        // cell that is being edited).  KiCad also keeps a dialog inside the work area of
++        // the monitor it is on, by coordinates that are the dock's and not the screen's
++        // when the dock is on a second monitor: a dialog that is moved is put back at once.
 +        m_dialog->Bind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
-+        m_dialog->SetClientSize( GetSize() );
++        m_dialog->Bind( wxEVT_MOVE, &DIALOG_DOCK::onDialogMove, this );
++        m_dialog->SetClientSize( dialogArea().GetSize() );
 +
 +        // The dock's own window gets its new place when the toolkit next lays out; the
 +        // dialog is fitted to it now.
 +        EMBED::ApplyGeometry( this );
-+        EMBED::Fit( m_dialog, this, true );
++        fitDialog( true );
 +        EMBED::Focus( m_dialog, false );
 +
 +        // And put back as soon as KiCad has moved it to where it last was on the screen.
@@ -11133,7 +11321,7 @@ index 0000000000..f29874528c
 +                [this]()
 +                {
 +                    if( m_presented && m_dialog )
-+                        EMBED::Fit( m_dialog, this, true );
++                        fitDialog( true );
 +                } );
 +
 +        // The editor waits for the dialog and takes no input meanwhile.  So that the user
@@ -11227,14 +11415,170 @@ index 0000000000..f29874528c
 +        return centre.width - growth >= m_frame->FromDIP( MIN_CANVAS_WIDTH );
 +    }
 +
-+    /// Is the column high enough for the dialog and what is left of the other panels?
++    /// Is the column high enough for the dialog, or for as much of it as is shown at a
++    /// time when it is scrolled, and what is left of the other panels?
 +    bool hasHeightFor( int aHeight )
++    {
++        wxRect    centre;
++        int       column = 0;
++        const int least = std::min( aHeight, m_frame->FromDIP( MIN_SCROLLED_HEIGHT ) );
++
++        return layoutRoom( centre, column )
++               && centre.height >= least + m_frame->FromDIP( MIN_COLUMN_REST );
++    }
++
++    /// How high the dock is made for a dialog of this height: all of it when the column
++    /// has the room, otherwise what the column can give.
++    int dockHeightFor( int aHeight )
 +    {
 +        wxRect centre;
 +        int    column = 0;
 +
-+        return layoutRoom( centre, column )
-+               && centre.height >= aHeight + m_frame->FromDIP( MIN_COLUMN_REST );
++        if( !layoutRoom( centre, column ) )
++            return aHeight;
++
++        const int room = std::max( centre.height - m_frame->FromDIP( MIN_COLUMN_REST ),
++                                   m_frame->FromDIP( MIN_SCROLLED_HEIGHT ) );
++
++        return std::min( aHeight, room );
++    }
++
++    /// The width the scroll bar takes beside a dialog of this size: none when it is not
++    /// scrolled.
++    int scrollBarWidthFor( const wxSize& aNeed )
++    {
++        if( aNeed.y <= dockHeightFor( aNeed.y ) )
++            return 0;
++
++        return m_scrollBar ? m_scrollBar->GetBestSize().x : wxSystemSettings::GetMetric( wxSYS_VSCROLL_X, this );
++    }
++
++    /// Where the dialog is in the dock: all of the dock, or, higher than the dock, beside
++    /// the scroll bar and moved up by what has been scrolled.
++    wxRect dialogArea()
++    {
++        const wxSize have = GetClientSize();
++
++        if( !m_dialog )
++            return wxRect( wxPoint(), have );
++
++        const wxSize need = smallestSizeOf( m_dialog );
++
++        if( need.y <= have.y || have.y <= 0 )
++            return wxRect( wxPoint(), have );
++
++        const int bar = m_scrollBar ? m_scrollBar->GetBestSize().x : 0;
++
++        return wxRect( 0, -m_scrollOffset, std::max( 1, have.x - bar ), need.y );
++    }
++
++    /// The scroll bar for the dialog's height, and the dialog where it belongs.
++    void fitDialog( bool aAnnouncePosition )
++    {
++        if( !m_dialog )
++            return;
++
++        const wxSize have = GetClientSize();
++        const wxSize need = smallestSizeOf( m_dialog );
++        const bool   scrolled = need.y > have.y && have.y > 0;
++
++        if( scrolled && m_scrollBar )
++        {
++            const int bar = m_scrollBar->GetBestSize().x;
++
++            m_scrollOffset = std::clamp( m_scrollOffset, 0, need.y - have.y );
++
++            if( m_scrollRange != need.y || m_scrollThumb != have.y
++                || m_scrollBar->GetThumbPosition() != m_scrollOffset )
++            {
++                m_scrollRange = need.y;
++                m_scrollThumb = have.y;
++                m_scrollBar->SetScrollbar( m_scrollOffset, have.y, need.y,
++                                           std::max( 1, have.y - FromDIP( 24 ) ) );
++            }
++
++            const wxRect place( have.x - bar, 0, bar, have.y );
++
++            if( m_scrollBar->GetRect() != place )
++                m_scrollBar->SetSize( place );
++
++            if( !m_scrollBar->IsShown() )
++                m_scrollBar->Show();
++        }
++        else
++        {
++            m_scrollOffset = 0;
++            m_scrollRange = 0;
++            m_scrollThumb = 0;
++
++            if( m_scrollBar && m_scrollBar->IsShown() )
++                m_scrollBar->Hide();
++        }
++
++        const wxRect area = dialogArea();
++
++        // Noted once per size (not for every step of scrolling).
++        if( area.GetSize() != m_lastArea.GetSize() || ( area.y == 0 ) != ( m_lastArea.y == 0 ) )
++        {
++            m_lastArea = area;
++            noteDock( wxString::Format( wxS( "docked %s: dialog %dx%d in dock %dx%d%s" ),
++                                        m_dialog->GetTitle(), area.width, area.height, have.x,
++                                        have.y, scrolled ? wxS( ", scrolled" ) : wxS( "" ) ) );
++        }
++
++        EMBED::Fit( m_dialog, this, aAnnouncePosition, &area );
++    }
++
++    void onScroll( wxScrollEvent& aEvent )
++    {
++        aEvent.Skip();
++
++        if( !m_presented || !m_scrollBar )
++            return;
++
++        m_scrollOffset = m_scrollBar->GetThumbPosition();
++        fitDialog( true );
++    }
++
++    void onWheel( wxMouseEvent& aEvent )
++    {
++        if( !m_presented || !m_scrollBar || !m_scrollBar->IsShown() || aEvent.GetWheelRotation() == 0
++            || aEvent.GetWheelAxis() != wxMOUSE_WHEEL_VERTICAL )
++        {
++            aEvent.Skip();
++            return;
++        }
++
++        const int delta = std::max( 1, aEvent.GetWheelDelta() );
++        const int turns = aEvent.GetWheelRotation() / delta;
++
++        m_scrollOffset -= turns * FromDIP( WHEEL_STEP ) * std::max( 1, aEvent.GetLinesPerAction() ) / 3;
++        fitDialog( true );
++    }
++
++    /// The dialog and what it needs, for the log.
++    wxString describe( wxDialog* aDialog, const wxSize& aNeed )
++    {
++        wxRect centre;
++        int    column = 0;
++        bool   placed = layoutRoom( centre, column );
++
++        return wxString::Format( wxS( "%s needs %dx%d; drawing %dx%d at (%d,%d), column %d, "
++                                      "dock %dx%d, frame %dx%d at (%d,%d)%s" ),
++                                 aDialog ? aDialog->GetTitle() : wxString( wxS( "?" ) ), aNeed.x,
++                                 aNeed.y, centre.width, centre.height, centre.x, centre.y, column,
++                                 GetSize().x, GetSize().y, m_frame->GetScreenRect().width,
++                                 m_frame->GetScreenRect().height, m_frame->GetScreenRect().x,
++                                 m_frame->GetScreenRect().y, placed ? wxS( "" ) : wxS( ", no place in the layout" ) );
++    }
++
++    void unbindDialog()
++    {
++        if( !m_dialog )
++            return;
++
++        m_dialog->Unbind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
++        m_dialog->Unbind( wxEVT_MOVE, &DIALOG_DOCK::onDialogMove, this );
 +    }
 +
 +    /// The dock's place in its column: under the top panel (the Inspector) and above the
@@ -11299,8 +11643,15 @@ index 0000000000..f29874528c
 +        if( !pane.IsOk() )
 +            return;
 +
-+        if( m_dialog )
-+            m_dialog->Unbind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
++        unbindDialog();
++
++        m_scrollOffset = 0;
++        m_scrollRange = 0;
++        m_scrollThumb = 0;
++        m_lastArea = wxRect();
++
++        if( m_scrollBar && m_scrollBar->IsShown() )
++            m_scrollBar->Hide();
 +
 +        // The keyboard was with the dialog and is now with the dock, which is going too.
 +        if( EMBED::HasKeyboard( this ) )
@@ -11346,6 +11697,8 @@ index 0000000000..f29874528c
 +        // panel was hidden): as a window of its own it can be answered.
 +        if( wxGetLocalTimeMillis() - m_presentedAt > SHOW_GRACE_MS && !dialogInSight() )
 +        {
++            noteDock( wxS( "made a window of its own, out of sight: " )
++                      + describe( m_dialog, smallestSizeOf( m_dialog ) ) );
 +            popOut();
 +            return;
 +        }
@@ -11365,7 +11718,7 @@ index 0000000000..f29874528c
 +        const bool    moved = origin != m_origin;
 +
 +        m_origin = origin;
-+        EMBED::Fit( m_dialog, this, moved );
++        fitDialog( moved );
 +
 +        // The desktop gives the keyboard to the outer window (when a pop-up of the dialog
 +        // has closed, after switching between programs) and that passes it on to the
@@ -11545,7 +11898,11 @@ index 0000000000..f29874528c
 +        // not on the screen).  A second click that gets nowhere makes it a window of its
 +        // own, which Windows then looks after like any dialog.
 +        if( m_presented && ++m_refused >= 2 )
++        {
++            noteDock( wxS( "made a window of its own, clicks elsewhere got nowhere: " )
++                      + describe( m_dialog, smallestSizeOf( m_dialog ) ) );
 +            popOut();
++        }
 +    }
 +
 +    /// Finish the dialog, as soon as the toolkit is done with the event that asked for it.
@@ -11633,12 +11990,29 @@ index 0000000000..f29874528c
 +    {
 +        aEvent.Skip();
 +
-+        if( !m_presented || m_sizing || !m_dialog || m_dialog->GetClientSize() == GetSize() )
++        if( !m_presented || m_sizing || !m_dialog
++            || m_dialog->GetClientSize() == dialogArea().GetSize() )
++        {
 +            return;
++        }
 +
 +        // Back to the dock's size at once, before the dialog is laid out for another.
 +        m_sizing = true;
-+        m_dialog->SetClientSize( GetSize() );
++        m_dialog->SetClientSize( dialogArea().GetSize() );
++        m_sizing = false;
++    }
++
++    /// The dialog has been moved inside the dock: by KiCad, keeping it on a monitor by
++    /// coordinates that are not the screen's.  Back where it belongs at once.
++    void onDialogMove( wxMoveEvent& aEvent )
++    {
++        aEvent.Skip();
++
++        if( !m_presented || m_sizing || !m_dialog )
++            return;
++
++        m_sizing = true;
++        fitDialog( false );
 +        m_sizing = false;
 +    }
 +
@@ -11655,7 +12029,7 @@ index 0000000000..f29874528c
 +                        if( m_presented && m_dialog && m_dialog->IsShown() )
 +                        {
 +                            EMBED::ApplyGeometry( this );
-+                            EMBED::Fit( m_dialog, this, true );
++                            fitDialog( true );
 +                        }
 +                    } );
 +        }
@@ -11681,6 +12055,11 @@ index 0000000000..f29874528c
 +    wxTimer             m_timer;
 +    wxTimer             m_afterTimer;  ///< what follows the dialog
 +    wxTimer             m_guardTimer;  ///< that a dialog in the dock can always be answered
++    wxScrollBar*        m_scrollBar;   ///< for a dialog higher than the dock
++    int                 m_scrollOffset; ///< how far the dialog is scrolled up, in pixels
++    int                 m_scrollRange; ///< what the scroll bar was last set to
++    int                 m_scrollThumb;
++    wxRect              m_lastArea;    ///< how the dialog was last fitted (for the log)
 +};
 +
 +
@@ -11798,10 +12177,10 @@ index 0000000000..624df02314
 +#endif // KISTUDIO_DIALOG_DOCK_H
 diff --git a/kistudio/shell/kistudio_embed.h b/kistudio/shell/kistudio_embed.h
 new file mode 100644
-index 0000000000..edf631754a
+index 0000000000..3e682f29d3
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed.h
-@@ -0,0 +1,238 @@
+@@ -0,0 +1,241 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -11906,8 +12285,11 @@ index 0000000000..edf631754a
 +    /// gives it.  With aAnnouncePosition the frame is
 +    /// also told where it now is on the screen, which it needs to place its menus,
 +    /// tooltips and drop-downs; that is required after the workspace window has moved.
-+    /// Returns true when the frame's geometry had to be corrected.
-+    bool Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition );
++    /// Returns true when the frame's geometry had to be corrected.  With aArea the frame
++    /// is given that rectangle of the container instead (container coordinates; it may
++    /// reach past the container, for a frame that is scrolled in it).
++    bool Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition,
++              const wxRect* aArea = nullptr );
 +
 +    /// Bring an attached frame in front of the other frames in the container.
 +    void Raise( wxTopLevelWindow* aFrame );
@@ -12042,10 +12424,10 @@ index 0000000000..edf631754a
 +#endif // KISTUDIO_EMBED_H
 diff --git a/kistudio/shell/kistudio_embed_gtk.cpp b/kistudio/shell/kistudio_embed_gtk.cpp
 new file mode 100644
-index 0000000000..a5a5ff9293
+index 0000000000..cbe83feaad
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed_gtk.cpp
-@@ -0,0 +1,1664 @@
+@@ -0,0 +1,1673 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -13009,7 +13391,8 @@ index 0000000000..a5a5ff9293
 +}
 +
 +
-+bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition )
++bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition,
++                 const wxRect* aArea )
 +{
 +    Display* display = xDisplay();
 +    Window   frameWindow = xWindowOf( aFrame );
@@ -13041,14 +13424,22 @@ index 0000000000..a5a5ff9293
 +        && XGetGeometry( display, frameWindow, &root, &x, &y, &width, &height, &border, &depth )
 +        && containerWidth > 1 && containerHeight > 1 )
 +    {
-+        // All of the container, or the part of it the workspace gives this frame.
++        // All of the container, the part of it the workspace gives this frame, or the
++        // rectangle asked for (which may reach past the container).
 +        int          targetX = 0;
 +        int          targetY = 0;
 +        unsigned int targetWidth = containerWidth;
 +        unsigned int targetHeight = containerHeight;
-+        const wxRect area = DocumentArea( aFrame, aContainer );
++        const wxRect area = aArea ? *aArea : DocumentArea( aFrame, aContainer );
 +
-+        if( !area.IsEmpty() && area.width > 1 && area.height > 1 )
++        if( aArea && area.width > 1 && area.height > 1 )
++        {
++            targetX = area.x;
++            targetY = area.y;
++            targetWidth = (unsigned int) area.width;
++            targetHeight = (unsigned int) area.height;
++        }
++        else if( !area.IsEmpty() && area.width > 1 && area.height > 1 )
 +        {
 +            targetX = std::max( 0, area.x );
 +            targetY = std::max( 0, area.y );
@@ -13712,10 +14103,10 @@ index 0000000000..a5a5ff9293
 +}
 diff --git a/kistudio/shell/kistudio_embed_none.cpp b/kistudio/shell/kistudio_embed_none.cpp
 new file mode 100644
-index 0000000000..b4e6a1d5b5
+index 0000000000..85f03ffb5a
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed_none.cpp
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,216 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -13804,7 +14195,8 @@ index 0000000000..b4e6a1d5b5
 +}
 +
 +
-+bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition )
++bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition,
++                 const wxRect* aArea )
 +{
 +    return false;
 +}
@@ -13933,10 +14325,10 @@ index 0000000000..b4e6a1d5b5
 +}
 diff --git a/kistudio/shell/kistudio_embed_win.cpp b/kistudio/shell/kistudio_embed_win.cpp
 new file mode 100644
-index 0000000000..47836879be
+index 0000000000..6869cbfde4
 --- /dev/null
 +++ b/kistudio/shell/kistudio_embed_win.cpp
-@@ -0,0 +1,1345 @@
+@@ -0,0 +1,1401 @@
 +/*
 + * KiStudio shell for KiCad: ribbon UI and docked 3D view.
 + *
@@ -14215,9 +14607,35 @@ index 0000000000..47836879be
 +
 +const UINT_PTR PLACED_SUBCLASS = 0x4B695374; // "KiSt"
 +
-+/// A window that was placed in another fills it, whatever position and size it is asked to
-+/// take: KiCad puts a dialog back where it last was on the screen after showing it, and
-+/// for a child window that would be a place inside its container.
++// The rectangle of its container a placed window is to keep, when it is not all of it
++// (a dialog scrolled in its dock): set by Fit() with an area.
++const wchar_t* const PROPERTY_AREA_SET = L"KiStudio.AreaSet";
++const wchar_t* const PROPERTY_AREA_X = L"KiStudio.AreaX";
++const wchar_t* const PROPERTY_AREA_Y = L"KiStudio.AreaY";
++const wchar_t* const PROPERTY_AREA_WIDTH = L"KiStudio.AreaWidth";
++const wchar_t* const PROPERTY_AREA_HEIGHT = L"KiStudio.AreaHeight";
++
++
++void setPlacedArea( HWND aWindow, const RECT* aArea )
++{
++    if( !aArea )
++    {
++        ::RemoveProp( aWindow, PROPERTY_AREA_SET );
++        return;
++    }
++
++    ::SetProp( aWindow, PROPERTY_AREA_X, (HANDLE) (LONG_PTR) aArea->left );
++    ::SetProp( aWindow, PROPERTY_AREA_Y, (HANDLE) (LONG_PTR) aArea->top );
++    ::SetProp( aWindow, PROPERTY_AREA_WIDTH, (HANDLE) (LONG_PTR) ( aArea->right - aArea->left ) );
++    ::SetProp( aWindow, PROPERTY_AREA_HEIGHT, (HANDLE) (LONG_PTR) ( aArea->bottom - aArea->top ) );
++    ::SetProp( aWindow, PROPERTY_AREA_SET, (HANDLE) 1 );
++}
++
++
++/// A window that was placed in another fills it, or keeps the part of it that it was given,
++/// whatever position and size it is asked to take: KiCad puts a dialog back where it last
++/// was on the screen after showing it, and for a child window that would be a place inside
++/// its container.
 +LRESULT CALLBACK placedProc( HWND aWindow, UINT aMessage, WPARAM aWParam, LPARAM aLParam,
 +                             UINT_PTR aId, DWORD_PTR aData )
 +{
@@ -14230,10 +14648,21 @@ index 0000000000..47836879be
 +        if( ( ::GetWindowLongPtr( aWindow, GWL_STYLE ) & WS_CHILD ) && container
 +            && ::GetClientRect( container, &client ) && client.right > 1 && client.bottom > 1 )
 +        {
-+            position->x = 0;
-+            position->y = 0;
-+            position->cx = client.right;
-+            position->cy = client.bottom;
++            if( ::GetProp( aWindow, PROPERTY_AREA_SET ) )
++            {
++                position->x = (int) (LONG_PTR) ::GetProp( aWindow, PROPERTY_AREA_X );
++                position->y = (int) (LONG_PTR) ::GetProp( aWindow, PROPERTY_AREA_Y );
++                position->cx = (int) (LONG_PTR) ::GetProp( aWindow, PROPERTY_AREA_WIDTH );
++                position->cy = (int) (LONG_PTR) ::GetProp( aWindow, PROPERTY_AREA_HEIGHT );
++            }
++            else
++            {
++                position->x = 0;
++                position->y = 0;
++                position->cx = client.right;
++                position->cy = client.bottom;
++            }
++
 +            position->flags &= ~( SWP_NOMOVE | SWP_NOSIZE );
 +        }
 +    }
@@ -14395,6 +14824,11 @@ index 0000000000..47836879be
 +
 +        return;
 +    }
++
++    // What else is in the window the dialog is placed in (the scroll bar of the dock)
++    // stays in use with it.
++    if( !s_around.ancestors.empty() && ::IsChild( s_around.ancestors.front(), target ) )
++        return;
 +
 +    HWND root = aroundRoot();
 +
@@ -14692,6 +15126,7 @@ index 0000000000..47836879be
 +
 +    forget( frame );
 +    ::RemoveWindowSubclass( frame, placedProc, PLACED_SUBCLASS );
++    setPlacedArea( frame, nullptr );
 +
 +    // The parent first, then the style: the reverse of Attach.
 +    ::SetParent( frame, nullptr );
@@ -14737,7 +15172,8 @@ index 0000000000..47836879be
 +}
 +
 +
-+bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition )
++bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition,
++                 const wxRect* aArea )
 +{
 +    HWND frame = hwndOf( aFrame );
 +    HWND container = hwndOf( aContainer );
@@ -14757,17 +15193,29 @@ index 0000000000..47836879be
 +    // The frame's rectangle, in the container's coordinates.
 +    ::MapWindowPoints( nullptr, container, reinterpret_cast<POINT*>( &current ), 2 );
 +
-+    // All of the container, or the part of it the workspace gives this frame.
++    // All of the container, the part of it the workspace gives this frame, or the
++    // rectangle asked for (which may reach past the container).
 +    RECT         target = client;
-+    const wxRect area = DocumentArea( aFrame, aContainer );
++    const wxRect area = aArea ? *aArea : DocumentArea( aFrame, aContainer );
 +
-+    if( !area.IsEmpty() )
++    if( aArea )
++    {
++        target.left = area.x;
++        target.top = area.y;
++        target.right = area.x + area.width;
++        target.bottom = area.y + area.height;
++    }
++    else if( !area.IsEmpty() )
 +    {
 +        target.left = std::max<LONG>( 0, area.x );
 +        target.top = std::max<LONG>( 0, area.y );
 +        target.right = std::min<LONG>( client.right, area.x + area.width );
 +        target.bottom = std::min<LONG>( client.bottom, area.y + area.height );
 +    }
++
++    // A placed dialog is held to this rectangle by placedProc, whatever else asks to move
++    // or size it; a frame of the workspace is not subclassed and the properties do nothing.
++    setPlacedArea( frame, aArea ? &target : nullptr );
 +
 +    if( target.right - target.left <= 1 || target.bottom - target.top <= 1 )
 +        return false;

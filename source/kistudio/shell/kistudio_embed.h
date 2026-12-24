@@ -102,8 +102,11 @@ namespace EMBED
     /// gives it.  With aAnnouncePosition the frame is
     /// also told where it now is on the screen, which it needs to place its menus,
     /// tooltips and drop-downs; that is required after the workspace window has moved.
-    /// Returns true when the frame's geometry had to be corrected.
-    bool Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition );
+    /// Returns true when the frame's geometry had to be corrected.  With aArea the frame
+    /// is given that rectangle of the container instead (container coordinates; it may
+    /// reach past the container, for a frame that is scrolled in it).
+    bool Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition,
+              const wxRect* aArea = nullptr );
 
     /// Bring an attached frame in front of the other frames in the container.
     void Raise( wxTopLevelWindow* aFrame );

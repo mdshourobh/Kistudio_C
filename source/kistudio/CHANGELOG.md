@@ -4,6 +4,28 @@ The version is written once, in `kistudio/VERSION.txt`; the programs, the Linux 
 the packages and the installers take it from there. Every delivered change raises it:
 the last number for fixes (0.2.1, 0.2.2 ...), the middle one for new features (0.3.0).
 
+## 0.13.0
+
+PCB and schematic editors (docked property dialogs):
+- A properties dialog that is higher than the room in the panel column is docked all the
+  same: the dock shows as much of it as the column has (at least 260 DIP) with a scroll bar,
+  and the mouse wheel over the dialog scrolls it. Before, such a dialog opened as a window of
+  its own, which on monitors of smaller height (1080p) was the rule for the footprint and pad
+  dialogs.
+- A docked dialog that KiCad moves (KiCad keeps a dialog inside the work area of its
+  monitor, with coordinates that are the dock's and not the screen's once the dock is on a
+  second monitor, as with **Span**) is put back in the dock at once.
+- Every decision of the dock not to dock a dialog, or to let one go, is noted with the sizes
+  it saw in `kistudio-dialog-dock.log` in the temporary folder (`%TEMP%` on Windows).
+
+Windows installer:
+- **Code signing.** `build-windows.ps1` signs every program and library and the installer when
+  a certificate is given: `-SignPfx <file> -SignPassword <password>` (or the environment
+  variables `KISTUDIO_SIGN_PFX` / `KISTUDIO_SIGN_PASSWORD`), or `-SignCommand "<command>"`
+  (`KISTUDIO_SIGN_COMMAND`) for a tool that signs a file given as `$f` (Azure Trusted Signing,
+  a hardware token, SignPath). Without one, the programs are unsigned as before, and Windows
+  SmartScreen warns about an unknown publisher on a PC that has not seen the installer.
+
 ## 0.12.2
 
 All:

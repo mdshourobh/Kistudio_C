@@ -276,9 +276,35 @@ bool inMenuMode()
 
 const UINT_PTR PLACED_SUBCLASS = 0x4B695374; // "KiSt"
 
-/// A window that was placed in another fills it, whatever position and size it is asked to
-/// take: KiCad puts a dialog back where it last was on the screen after showing it, and
-/// for a child window that would be a place inside its container.
+// The rectangle of its container a placed window is to keep, when it is not all of it
+// (a dialog scrolled in its dock): set by Fit() with an area.
+const wchar_t* const PROPERTY_AREA_SET = L"KiStudio.AreaSet";
+const wchar_t* const PROPERTY_AREA_X = L"KiStudio.AreaX";
+const wchar_t* const PROPERTY_AREA_Y = L"KiStudio.AreaY";
+const wchar_t* const PROPERTY_AREA_WIDTH = L"KiStudio.AreaWidth";
+const wchar_t* const PROPERTY_AREA_HEIGHT = L"KiStudio.AreaHeight";
+
+
+void setPlacedArea( HWND aWindow, const RECT* aArea )
+{
+    if( !aArea )
+    {
+        ::RemoveProp( aWindow, PROPERTY_AREA_SET );
+        return;
+    }
+
+    ::SetProp( aWindow, PROPERTY_AREA_X, (HANDLE) (LONG_PTR) aArea->left );
+    ::SetProp( aWindow, PROPERTY_AREA_Y, (HANDLE) (LONG_PTR) aArea->top );
+    ::SetProp( aWindow, PROPERTY_AREA_WIDTH, (HANDLE) (LONG_PTR) ( aArea->right - aArea->left ) );
+    ::SetProp( aWindow, PROPERTY_AREA_HEIGHT, (HANDLE) (LONG_PTR) ( aArea->bottom - aArea->top ) );
+    ::SetProp( aWindow, PROPERTY_AREA_SET, (HANDLE) 1 );
+}
+
+
+/// A window that was placed in another fills it, or keeps the part of it that it was given,
+/// whatever position and size it is asked to take: KiCad puts a dialog back where it last
+/// was on the screen after showing it, and for a child window that would be a place inside
+/// its container.
 LRESULT CALLBACK placedProc( HWND aWindow, UINT aMessage, WPARAM aWParam, LPARAM aLParam,
                              UINT_PTR aId, DWORD_PTR aData )
 {
@@ -291,10 +317,21 @@ LRESULT CALLBACK placedProc( HWND aWindow, UINT aMessage, WPARAM aWParam, LPARAM
         if( ( ::GetWindowLongPtr( aWindow, GWL_STYLE ) & WS_CHILD ) && container
             && ::GetClientRect( container, &client ) && client.right > 1 && client.bottom > 1 )
         {
-            position->x = 0;
-            position->y = 0;
-            position->cx = client.right;
-            position->cy = client.bottom;
+            if( ::GetProp( aWindow, PROPERTY_AREA_SET ) )
+            {
+                position->x = (int) (LONG_PTR) ::GetProp( aWindow, PROPERTY_AREA_X );
+                position->y = (int) (LONG_PTR) ::GetProp( aWindow, PROPERTY_AREA_Y );
+                position->cx = (int) (LONG_PTR) ::GetProp( aWindow, PROPERTY_AREA_WIDTH );
+                position->cy = (int) (LONG_PTR) ::GetProp( aWindow, PROPERTY_AREA_HEIGHT );
+            }
+            else
+            {
+                position->x = 0;
+                position->y = 0;
+                position->cx = client.right;
+                position->cy = client.bottom;
+            }
+
             position->flags &= ~( SWP_NOMOVE | SWP_NOSIZE );
         }
     }
@@ -456,6 +493,11 @@ void sortInput( MSG* aMessage, bool aTaken )
 
         return;
     }
+
+    // What else is in the window the dialog is placed in (the scroll bar of the dock)
+    // stays in use with it.
+    if( !s_around.ancestors.empty() && ::IsChild( s_around.ancestors.front(), target ) )
+        return;
 
     HWND root = aroundRoot();
 
@@ -753,6 +795,7 @@ bool EMBED::Detach( wxTopLevelWindow* aFrame, const wxRect& aScreenRect )
 
     forget( frame );
     ::RemoveWindowSubclass( frame, placedProc, PLACED_SUBCLASS );
+    setPlacedArea( frame, nullptr );
 
     // The parent first, then the style: the reverse of Attach.
     ::SetParent( frame, nullptr );
@@ -798,7 +841,8 @@ bool EMBED::IsAttached( wxTopLevelWindow* aFrame, wxWindow* aContainer )
 }
 
 
-bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition )
+bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition,
+                 const wxRect* aArea )
 {
     HWND frame = hwndOf( aFrame );
     HWND container = hwndOf( aContainer );
@@ -818,17 +862,29 @@ bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnounceP
     // The frame's rectangle, in the container's coordinates.
     ::MapWindowPoints( nullptr, container, reinterpret_cast<POINT*>( &current ), 2 );
 
-    // All of the container, or the part of it the workspace gives this frame.
+    // All of the container, the part of it the workspace gives this frame, or the
+    // rectangle asked for (which may reach past the container).
     RECT         target = client;
-    const wxRect area = DocumentArea( aFrame, aContainer );
+    const wxRect area = aArea ? *aArea : DocumentArea( aFrame, aContainer );
 
-    if( !area.IsEmpty() )
+    if( aArea )
+    {
+        target.left = area.x;
+        target.top = area.y;
+        target.right = area.x + area.width;
+        target.bottom = area.y + area.height;
+    }
+    else if( !area.IsEmpty() )
     {
         target.left = std::max<LONG>( 0, area.x );
         target.top = std::max<LONG>( 0, area.y );
         target.right = std::min<LONG>( client.right, area.x + area.width );
         target.bottom = std::min<LONG>( client.bottom, area.y + area.height );
     }
+
+    // A placed dialog is held to this rectangle by placedProc, whatever else asks to move
+    // or size it; a frame of the workspace is not subclassed and the properties do nothing.
+    setPlacedArea( frame, aArea ? &target : nullptr );
 
     if( target.right - target.left <= 1 || target.bottom - target.top <= 1 )
         return false;

@@ -61,6 +61,12 @@ WizardStyle=modern
 ChangesEnvironment=yes
 ChangesAssociations=yes
 CloseApplications=yes
+; Signed when build-windows.ps1 is given a certificate: it defines the sign tool "kistudio"
+; on ISCC's command line (/Skistudio=<command with $f>) and SignTool here.
+#ifdef SignTool
+SignTool=kistudio
+SignedUninstaller=yes
+#endif
 ; What is installed, listed before anything is chosen (made by build-windows.ps1).
 #ifdef ContentsFile
 InfoBeforeFile={#ContentsFile}

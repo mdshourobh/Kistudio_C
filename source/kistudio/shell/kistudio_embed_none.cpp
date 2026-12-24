@@ -86,7 +86,8 @@ bool EMBED::IsAttached( wxTopLevelWindow* aFrame, wxWindow* aContainer )
 }
 
 
-bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition )
+bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition,
+                 const wxRect* aArea )
 {
     return false;
 }

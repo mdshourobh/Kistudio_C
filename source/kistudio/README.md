@@ -860,6 +860,19 @@ vcpkg and through it KiCad's dependencies, KiCad's sources and libraries). The p
   KiCad. Setup also makes the user's folders under `Documents\KiCad\<series>`, as KiCad
   does when it starts. The uninstaller removes the link itself and never what it leads
   to, the variables only when they name this installation, and never the user's folders.
+- **Signing.** With a certificate, `build-windows.ps1` signs every program and library
+  (`*.exe`, `*.dll`, `*.pyd`) and the installer with its uninstaller: `-SignPfx <file>
+  -SignPassword <password>` (or the environment variables `KISTUDIO_SIGN_PFX` and
+  `KISTUDIO_SIGN_PASSWORD`; signtool of the Windows SDK, SHA-256, timestamped at
+  `-TimestampUrl`), or `-SignCommand "<command with $f>"` (`KISTUDIO_SIGN_COMMAND`) for a
+  certificate that is not a file: Azure Trusted Signing, a hardware token, SignPath. The
+  installer is signed through Inno Setup's sign tool (`<Work>\sign.cmd`, which has the
+  command). Without a certificate nothing is signed and Windows SmartScreen says "unknown
+  publisher" on a PC that has not seen the installer; a self-signed certificate does not
+  change that, only one from a certificate authority does (an OV code-signing certificate,
+  about 200–400 USD a year, builds reputation over some weeks; an EV one or Azure Trusted
+  Signing, about 10 USD a month, is trusted at once; SignPath signs open source projects
+  for free).
 
   MCP servers find KiStudio as follows: mixelpixx's KiCAD-MCP-Server through
   `KICAD_PYTHON` (and the uninstall entry, whose name contains "KiCad"); lamaalrajih's

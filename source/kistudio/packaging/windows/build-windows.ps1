@@ -37,13 +37,42 @@
 
 .PARAMETER NoTools
     Do not install missing tools with winget; fail when one is missing.
+
+.PARAMETER SignPfx
+    A code-signing certificate with its private key (.pfx), with which every program and
+    library of KiStudio and the installer are signed (signtool of the Windows SDK, SHA-256,
+    timestamped).  Also taken from the environment variable KISTUDIO_SIGN_PFX.  Without a
+    certificate nothing is signed, and Windows SmartScreen warns about an unknown
+    publisher on a PC that has not seen the installer before.  A self-signed certificate
+    does not stop that warning: only one from a certificate authority does (an OV or EV
+    code-signing certificate, Azure Trusted Signing, or SignPath's free signing of open
+    source projects).
+
+.PARAMETER SignPassword
+    The password of the .pfx file.  Also KISTUDIO_SIGN_PASSWORD.  (The signing command,
+    password included, is written to <Work>\sign.cmd for Inno Setup; keep <Work> without
+    spaces and private.)
+
+.PARAMETER SignCommand
+    Instead of a .pfx: a command that signs one file, with $f where the file's path goes,
+    for a certificate that is not a file (Azure Trusted Signing, a hardware token, SignPath).
+    Example: signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /sha1 <thumbprint> $f
+    Also KISTUDIO_SIGN_COMMAND.
+
+.PARAMETER TimestampUrl
+    The RFC 3161 timestamp server used with -SignPfx.  Default: http://timestamp.digicert.com
+    (also KISTUDIO_SIGN_TIMESTAMP).
 #>
 param(
     [string]$Work = "C:\kistudio-build",
     [string]$Patch,
     [string]$Source,
     [switch]$NoInstaller,
-    [switch]$NoTools
+    [switch]$NoTools,
+    [string]$SignPfx = $env:KISTUDIO_SIGN_PFX,
+    [string]$SignPassword = $env:KISTUDIO_SIGN_PASSWORD,
+    [string]$SignCommand = $env:KISTUDIO_SIGN_COMMAND,
+    [string]$TimestampUrl = $env:KISTUDIO_SIGN_TIMESTAMP
 )
 
 $ErrorActionPreference = "Stop"
@@ -81,6 +110,52 @@ function Invoke-InBuildEnvironment {
     if ($LASTEXITCODE -ne 0) {
         Get-Content $Log -Tail 30
         throw "Failed (exit code $LASTEXITCODE); the whole output is in $Log"
+    }
+}
+
+# --- code signing ------------------------------------------------------------------------------
+# The command that signs one file, with $f for the file, or nothing when there is no
+# certificate.  Inno Setup takes the same command for the installer.
+if (-not $TimestampUrl) { $TimestampUrl = "http://timestamp.digicert.com" }
+$signCommandLine = $null
+
+if ($SignCommand) {
+    if ($SignCommand -notmatch '\$f') { throw "-SignCommand needs `$f where the file to sign goes." }
+    $signCommandLine = $SignCommand
+} elseif ($SignPfx) {
+    if (-not (Test-Path $SignPfx)) { throw "The certificate $SignPfx is not found." }
+    $signtoolPlaces = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Directory -ErrorAction SilentlyContinue |
+        Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName "x64" }
+    $signtool = Find-Program "signtool.exe" $signtoolPlaces
+    if (-not $signtool) { throw "signtool.exe (Windows SDK) is not found; install the Windows 10/11 SDK with the Build Tools, or give -SignCommand." }
+    $pfx = (Resolve-Path $SignPfx).Path
+    $signCommandLine = "`"$signtool`" sign /fd SHA256 /tr `"$TimestampUrl`" /td SHA256 /d `"KiStudio`" /f `"$pfx`""
+    if ($SignPassword) { $signCommandLine += " /p `"$SignPassword`"" }
+    $signCommandLine += " `$f"
+}
+
+# Inno Setup is given the same command through a small batch file (Work\sign.cmd), which
+# keeps the quoting simple on its command line.
+$signBatch = $null
+if ($signCommandLine) {
+    New-Item -ItemType Directory -Force -Path $Work | Out-Null
+    $signBatch = "$Work\sign.cmd"
+    @("@echo off", $signCommandLine.Replace('$f', '%1')) | Set-Content -Path $signBatch -Encoding ASCII
+}
+
+function Sign-Files {
+    # Signs files with the command above, a few at a time; nothing without a certificate.
+    param([string[]]$Files)
+    if (-not $signCommandLine -or -not $Files) { return }
+    $toSign = @($Files | Where-Object { (Get-AuthenticodeSignature $_).Status -ne "Valid" })
+    Write-Host ("Signing {0} files ({1} already signed)" -f $toSign.Count, ($Files.Count - $toSign.Count))
+    foreach ($file in $toSign) {
+        $command = $signCommandLine.Replace('$f', "`"$file`"")
+        cmd /c "$command >nul 2>&1"
+        if ($LASTEXITCODE -ne 0) {
+            cmd /c "$command"
+            throw "Signing failed for $file (exit code $LASTEXITCODE)."
+        }
     }
 }
 
@@ -186,6 +261,13 @@ if (Test-Path "$Work\install") { Remove-Item -Recurse -Force "$Work\install" }
 Invoke-InBuildEnvironment "cmake --install `"$Work\build`"" "$Work\logs\install.log"
 & "$Source\kistudio\packaging\windows\assemble-runtime.ps1" -Install "$Work\install" -Vcpkg "$Work\build\vcpkg_installed\$triplet"
 
+if ($signCommandLine) {
+    Step "Sign programs and libraries"
+    Sign-Files (Get-ChildItem "$Work\install" -Recurse -Include *.exe, *.dll, *.pyd | ForEach-Object { $_.FullName })
+} else {
+    Write-Host "Not signed: no certificate was given (-SignPfx or -SignCommand); see Get-Help for the choices." -ForegroundColor Yellow
+}
+
 Write-Host ("Built: KiStudio $kistudioVersion, KiCad " + (& "$Work\install\bin\kicad-cli.exe" version))
 
 if ($NoInstaller) { return }
@@ -267,9 +349,12 @@ if (-not $iscc) { Install-Tool "JRSoftware.InnoSetup"; $iscc = Find-Program "ISC
 if (-not $iscc) { throw "Inno Setup is not found." }
 
 New-Item -ItemType Directory -Force -Path "$Work\dist" | Out-Null
+$signArguments = @()
+if ($signBatch) { $signArguments = @("/Skistudio=$signBatch `$f", "/DSignTool=1") }
 & $iscc /Qp "/DKiStudioVersion=$kistudioVersion" "/DKiCadVersion=$kicadVersion" "/DSourceDir=$Work\install" `
         "/DPythonVersion=$pythonVersion" "/DContentsFile=$contents" `
         "/DLibrariesDir=$Work\libraries" "/DLicenseDir=$Source" "/DOutputDir=$Work\dist" `
+        @signArguments `
         "$Source\kistudio\packaging\windows\kistudio.iss"
 if ($LASTEXITCODE -ne 0) { throw "The installer could not be made." }
 

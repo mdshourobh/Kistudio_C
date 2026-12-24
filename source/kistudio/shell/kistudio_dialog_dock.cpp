@@ -35,6 +35,8 @@
 #include <wx/filename.h>
 #include <wx/longlong.h>
 #include <wx/panel.h>
+#include <wx/scrolbar.h>
+#include <wx/settings.h>
 #include <wx/sizer.h>
 #include <wx/timer.h>
 #include <wx/toplevel.h>
@@ -61,6 +63,13 @@ const int SHOW_GRACE_MS = 500;
 // and below it, in DIPs.  A dialog that does not leave this opens as a pop-up window.
 const int MIN_CANVAS_WIDTH = 320;
 const int MIN_COLUMN_REST = 150;
+
+// A dialog higher than the room in the column is docked all the same and scrolled in the
+// dock, as long as the dock can be this high, in DIPs.
+const int MIN_SCROLLED_HEIGHT = 260;
+
+// What one turn of the mouse wheel scrolls a docked dialog by, in DIPs.
+const int WHEEL_STEP = 48;
 
 // A click elsewhere in the editor finishes the dialog and is then made again where it
 // was: this long after the dock has gone, and only if the pointer has stayed this near.
@@ -101,6 +110,20 @@ wxSize smallestSizeOf( wxTopLevelWindow* aDialog )
     const wxSize minimum = aDialog->GetMinSize();
 
     return wxSize( std::max( best.x, minimum.x ), std::max( best.y, minimum.y ) );
+}
+
+
+/// A line about a decision of the dock, in kistudio-dialog-dock.log in the temporary
+/// folder: why a dialog was not docked, or stopped being.  The file starts over when it
+/// has grown large.
+void noteDock( const wxString& aWhat )
+{
+    wxFileName log( wxFileName::GetTempDir(), wxS( "kistudio-dialog-dock.log" ) );
+    wxULongLong size = log.GetSize();
+    wxFFile     file( log.GetFullPath(), size != wxInvalidSize && size > 512 * 1024 ? wxS( "w" ) : wxS( "a" ) );
+
+    if( file.IsOpened() )
+        file.Write( wxDateTime::Now().FormatISOCombined( ' ' ) + wxS( "  " ) + aWhat + wxS( "\n" ) );
 }
 
 
@@ -184,11 +207,33 @@ public:
             m_refused( 0 ),
             m_unreachableTicks( 0 ),
             m_rewatched( false ),
-            m_columnWidth( -1 )
+            m_columnWidth( -1 ),
+            m_scrollBar( nullptr ),
+            m_scrollOffset( 0 ),
+            m_scrollRange( 0 ),
+            m_scrollThumb( 0 )
     {
         Hide();
         SetName( wxS( "KiStudioDialogDock" ) );
         SetBackgroundColour( Theme().surface );
+
+        // For a dialog higher than the dock.
+        m_scrollBar = new wxScrollBar( this, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                                       wxSB_VERTICAL );
+        m_scrollBar->Hide();
+
+        m_scrollBar->Bind( wxEVT_SCROLL_TOP, &DIALOG_DOCK::onScroll, this );
+        m_scrollBar->Bind( wxEVT_SCROLL_BOTTOM, &DIALOG_DOCK::onScroll, this );
+        m_scrollBar->Bind( wxEVT_SCROLL_LINEUP, &DIALOG_DOCK::onScroll, this );
+        m_scrollBar->Bind( wxEVT_SCROLL_LINEDOWN, &DIALOG_DOCK::onScroll, this );
+        m_scrollBar->Bind( wxEVT_SCROLL_PAGEUP, &DIALOG_DOCK::onScroll, this );
+        m_scrollBar->Bind( wxEVT_SCROLL_PAGEDOWN, &DIALOG_DOCK::onScroll, this );
+        m_scrollBar->Bind( wxEVT_SCROLL_THUMBTRACK, &DIALOG_DOCK::onScroll, this );
+        m_scrollBar->Bind( wxEVT_SCROLL_THUMBRELEASE, &DIALOG_DOCK::onScroll, this );
+        m_scrollBar->Bind( wxEVT_SCROLL_CHANGED, &DIALOG_DOCK::onScroll, this );
+
+        // A turn of the wheel that nothing in the dialog takes comes up to the dock.
+        Bind( wxEVT_MOUSEWHEEL, &DIALOG_DOCK::onWheel, this );
 
         m_timer.SetOwner( this );
         Bind( wxEVT_TIMER, &DIALOG_DOCK::onTimer, this, m_timer.GetId() );
@@ -220,7 +265,7 @@ public:
         if( m_dialog )
         {
             if( m_presented )
-                m_dialog->Unbind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
+                unbindDialog();
 
             EMBED::Release( m_dialog );
         }
@@ -251,9 +296,15 @@ public:
         const wxSize need = smallestSizeOf( dialog );
 
         if( !hasWidthFor( need.x ) )
+        {
+            noteDock( wxS( "not docked, no width: " ) + describe( dialog, need ) );
             return false;
+        }
 
         m_undecided = !hasHeightFor( need.y );
+
+        if( m_undecided )
+            noteDock( wxS( "height to be decided: " ) + describe( dialog, need ) );
 
         // A dialog that was closed but not deleted goes back to being an ordinary window.
         if( m_dialog && m_dialog != dialog )
@@ -305,6 +356,7 @@ public:
             return;
         }
 
+        noteDock( wxS( "made a window of its own, no room once ready: " ) + describe( m_dialog, need ) );
         popOut();
     }
 
@@ -328,7 +380,7 @@ public:
         place.y = frame.y + std::max( 0, ( frame.height - place.height ) / 2 );
 
         if( m_presented )
-            dialog->Unbind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
+            unbindDialog();
 
         // Nothing is asked of the dialog any more.
         m_finishing = false;
@@ -355,7 +407,9 @@ public:
         const wxSize have = GetSize();
         const int    slack = FromDIP( 6 );
 
-        return have.x + slack >= need.x && have.y + slack >= need.y;
+        // Scrolled, a dialog needs only part of its height in sight.
+        return have.x + slack >= need.x + scrollBarWidthFor( need )
+               && have.y + slack >= std::min( need.y, FromDIP( MIN_SCROLLED_HEIGHT ) );
     }
 
     /// Make room for the dialog and show it in the dock.  Called when the toolkit shows
@@ -377,25 +431,33 @@ public:
 
         const wxSize need = smallestSizeOf( m_dialog );
 
+        // All the height the dialog needs when the column has it; otherwise what the
+        // column can give, and the dialog is scrolled in the dock.
+        const wxSize size( need.x + scrollBarWidthFor( need ), dockHeightFor( need.y ) );
+
         placeUnderTopPanel( *manager, pane );
-        pane.Caption( m_dialog->GetTitle() ).MinSize( need ).BestSize( need ).Show();
+        pane.Caption( m_dialog->GetTitle() ).MinSize( size ).BestSize( size ).Show();
         manager->Update();
 
         m_presented = true;
         m_origin = GetScreenPosition();
+        m_scrollOffset = 0;
 
         // The dialog takes the size of the dock before it sets up what is in it, and
         // keeps it: KiCad restores a dialog's last position and size right after showing
         // it.  Left alone, the dialog would be laid out for that size and again for the
         // dock's once its controls are in use (a table that is resized then closes the
-        // cell that is being edited).
+        // cell that is being edited).  KiCad also keeps a dialog inside the work area of
+        // the monitor it is on, by coordinates that are the dock's and not the screen's
+        // when the dock is on a second monitor: a dialog that is moved is put back at once.
         m_dialog->Bind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
-        m_dialog->SetClientSize( GetSize() );
+        m_dialog->Bind( wxEVT_MOVE, &DIALOG_DOCK::onDialogMove, this );
+        m_dialog->SetClientSize( dialogArea().GetSize() );
 
         // The dock's own window gets its new place when the toolkit next lays out; the
         // dialog is fitted to it now.
         EMBED::ApplyGeometry( this );
-        EMBED::Fit( m_dialog, this, true );
+        fitDialog( true );
         EMBED::Focus( m_dialog, false );
 
         // And put back as soon as KiCad has moved it to where it last was on the screen.
@@ -403,7 +465,7 @@ public:
                 [this]()
                 {
                     if( m_presented && m_dialog )
-                        EMBED::Fit( m_dialog, this, true );
+                        fitDialog( true );
                 } );
 
         // The editor waits for the dialog and takes no input meanwhile.  So that the user
@@ -497,14 +559,170 @@ private:
         return centre.width - growth >= m_frame->FromDIP( MIN_CANVAS_WIDTH );
     }
 
-    /// Is the column high enough for the dialog and what is left of the other panels?
+    /// Is the column high enough for the dialog, or for as much of it as is shown at a
+    /// time when it is scrolled, and what is left of the other panels?
     bool hasHeightFor( int aHeight )
+    {
+        wxRect    centre;
+        int       column = 0;
+        const int least = std::min( aHeight, m_frame->FromDIP( MIN_SCROLLED_HEIGHT ) );
+
+        return layoutRoom( centre, column )
+               && centre.height >= least + m_frame->FromDIP( MIN_COLUMN_REST );
+    }
+
+    /// How high the dock is made for a dialog of this height: all of it when the column
+    /// has the room, otherwise what the column can give.
+    int dockHeightFor( int aHeight )
     {
         wxRect centre;
         int    column = 0;
 
-        return layoutRoom( centre, column )
-               && centre.height >= aHeight + m_frame->FromDIP( MIN_COLUMN_REST );
+        if( !layoutRoom( centre, column ) )
+            return aHeight;
+
+        const int room = std::max( centre.height - m_frame->FromDIP( MIN_COLUMN_REST ),
+                                   m_frame->FromDIP( MIN_SCROLLED_HEIGHT ) );
+
+        return std::min( aHeight, room );
+    }
+
+    /// The width the scroll bar takes beside a dialog of this size: none when it is not
+    /// scrolled.
+    int scrollBarWidthFor( const wxSize& aNeed )
+    {
+        if( aNeed.y <= dockHeightFor( aNeed.y ) )
+            return 0;
+
+        return m_scrollBar ? m_scrollBar->GetBestSize().x : wxSystemSettings::GetMetric( wxSYS_VSCROLL_X, this );
+    }
+
+    /// Where the dialog is in the dock: all of the dock, or, higher than the dock, beside
+    /// the scroll bar and moved up by what has been scrolled.
+    wxRect dialogArea()
+    {
+        const wxSize have = GetClientSize();
+
+        if( !m_dialog )
+            return wxRect( wxPoint(), have );
+
+        const wxSize need = smallestSizeOf( m_dialog );
+
+        if( need.y <= have.y || have.y <= 0 )
+            return wxRect( wxPoint(), have );
+
+        const int bar = m_scrollBar ? m_scrollBar->GetBestSize().x : 0;
+
+        return wxRect( 0, -m_scrollOffset, std::max( 1, have.x - bar ), need.y );
+    }
+
+    /// The scroll bar for the dialog's height, and the dialog where it belongs.
+    void fitDialog( bool aAnnouncePosition )
+    {
+        if( !m_dialog )
+            return;
+
+        const wxSize have = GetClientSize();
+        const wxSize need = smallestSizeOf( m_dialog );
+        const bool   scrolled = need.y > have.y && have.y > 0;
+
+        if( scrolled && m_scrollBar )
+        {
+            const int bar = m_scrollBar->GetBestSize().x;
+
+            m_scrollOffset = std::clamp( m_scrollOffset, 0, need.y - have.y );
+
+            if( m_scrollRange != need.y || m_scrollThumb != have.y
+                || m_scrollBar->GetThumbPosition() != m_scrollOffset )
+            {
+                m_scrollRange = need.y;
+                m_scrollThumb = have.y;
+                m_scrollBar->SetScrollbar( m_scrollOffset, have.y, need.y,
+                                           std::max( 1, have.y - FromDIP( 24 ) ) );
+            }
+
+            const wxRect place( have.x - bar, 0, bar, have.y );
+
+            if( m_scrollBar->GetRect() != place )
+                m_scrollBar->SetSize( place );
+
+            if( !m_scrollBar->IsShown() )
+                m_scrollBar->Show();
+        }
+        else
+        {
+            m_scrollOffset = 0;
+            m_scrollRange = 0;
+            m_scrollThumb = 0;
+
+            if( m_scrollBar && m_scrollBar->IsShown() )
+                m_scrollBar->Hide();
+        }
+
+        const wxRect area = dialogArea();
+
+        // Noted once per size (not for every step of scrolling).
+        if( area.GetSize() != m_lastArea.GetSize() || ( area.y == 0 ) != ( m_lastArea.y == 0 ) )
+        {
+            m_lastArea = area;
+            noteDock( wxString::Format( wxS( "docked %s: dialog %dx%d in dock %dx%d%s" ),
+                                        m_dialog->GetTitle(), area.width, area.height, have.x,
+                                        have.y, scrolled ? wxS( ", scrolled" ) : wxS( "" ) ) );
+        }
+
+        EMBED::Fit( m_dialog, this, aAnnouncePosition, &area );
+    }
+
+    void onScroll( wxScrollEvent& aEvent )
+    {
+        aEvent.Skip();
+
+        if( !m_presented || !m_scrollBar )
+            return;
+
+        m_scrollOffset = m_scrollBar->GetThumbPosition();
+        fitDialog( true );
+    }
+
+    void onWheel( wxMouseEvent& aEvent )
+    {
+        if( !m_presented || !m_scrollBar || !m_scrollBar->IsShown() || aEvent.GetWheelRotation() == 0
+            || aEvent.GetWheelAxis() != wxMOUSE_WHEEL_VERTICAL )
+        {
+            aEvent.Skip();
+            return;
+        }
+
+        const int delta = std::max( 1, aEvent.GetWheelDelta() );
+        const int turns = aEvent.GetWheelRotation() / delta;
+
+        m_scrollOffset -= turns * FromDIP( WHEEL_STEP ) * std::max( 1, aEvent.GetLinesPerAction() ) / 3;
+        fitDialog( true );
+    }
+
+    /// The dialog and what it needs, for the log.
+    wxString describe( wxDialog* aDialog, const wxSize& aNeed )
+    {
+        wxRect centre;
+        int    column = 0;
+        bool   placed = layoutRoom( centre, column );
+
+        return wxString::Format( wxS( "%s needs %dx%d; drawing %dx%d at (%d,%d), column %d, "
+                                      "dock %dx%d, frame %dx%d at (%d,%d)%s" ),
+                                 aDialog ? aDialog->GetTitle() : wxString( wxS( "?" ) ), aNeed.x,
+                                 aNeed.y, centre.width, centre.height, centre.x, centre.y, column,
+                                 GetSize().x, GetSize().y, m_frame->GetScreenRect().width,
+                                 m_frame->GetScreenRect().height, m_frame->GetScreenRect().x,
+                                 m_frame->GetScreenRect().y, placed ? wxS( "" ) : wxS( ", no place in the layout" ) );
+    }
+
+    void unbindDialog()
+    {
+        if( !m_dialog )
+            return;
+
+        m_dialog->Unbind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
+        m_dialog->Unbind( wxEVT_MOVE, &DIALOG_DOCK::onDialogMove, this );
     }
 
     /// The dock's place in its column: under the top panel (the Inspector) and above the
@@ -569,8 +787,15 @@ private:
         if( !pane.IsOk() )
             return;
 
-        if( m_dialog )
-            m_dialog->Unbind( wxEVT_SIZE, &DIALOG_DOCK::onDialogSize, this );
+        unbindDialog();
+
+        m_scrollOffset = 0;
+        m_scrollRange = 0;
+        m_scrollThumb = 0;
+        m_lastArea = wxRect();
+
+        if( m_scrollBar && m_scrollBar->IsShown() )
+            m_scrollBar->Hide();
 
         // The keyboard was with the dialog and is now with the dock, which is going too.
         if( EMBED::HasKeyboard( this ) )
@@ -616,6 +841,8 @@ private:
         // panel was hidden): as a window of its own it can be answered.
         if( wxGetLocalTimeMillis() - m_presentedAt > SHOW_GRACE_MS && !dialogInSight() )
         {
+            noteDock( wxS( "made a window of its own, out of sight: " )
+                      + describe( m_dialog, smallestSizeOf( m_dialog ) ) );
             popOut();
             return;
         }
@@ -635,7 +862,7 @@ private:
         const bool    moved = origin != m_origin;
 
         m_origin = origin;
-        EMBED::Fit( m_dialog, this, moved );
+        fitDialog( moved );
 
         // The desktop gives the keyboard to the outer window (when a pop-up of the dialog
         // has closed, after switching between programs) and that passes it on to the
@@ -815,7 +1042,11 @@ private:
         // not on the screen).  A second click that gets nowhere makes it a window of its
         // own, which Windows then looks after like any dialog.
         if( m_presented && ++m_refused >= 2 )
+        {
+            noteDock( wxS( "made a window of its own, clicks elsewhere got nowhere: " )
+                      + describe( m_dialog, smallestSizeOf( m_dialog ) ) );
             popOut();
+        }
     }
 
     /// Finish the dialog, as soon as the toolkit is done with the event that asked for it.
@@ -903,12 +1134,29 @@ private:
     {
         aEvent.Skip();
 
-        if( !m_presented || m_sizing || !m_dialog || m_dialog->GetClientSize() == GetSize() )
+        if( !m_presented || m_sizing || !m_dialog
+            || m_dialog->GetClientSize() == dialogArea().GetSize() )
+        {
             return;
+        }
 
         // Back to the dock's size at once, before the dialog is laid out for another.
         m_sizing = true;
-        m_dialog->SetClientSize( GetSize() );
+        m_dialog->SetClientSize( dialogArea().GetSize() );
+        m_sizing = false;
+    }
+
+    /// The dialog has been moved inside the dock: by KiCad, keeping it on a monitor by
+    /// coordinates that are not the screen's.  Back where it belongs at once.
+    void onDialogMove( wxMoveEvent& aEvent )
+    {
+        aEvent.Skip();
+
+        if( !m_presented || m_sizing || !m_dialog )
+            return;
+
+        m_sizing = true;
+        fitDialog( false );
         m_sizing = false;
     }
 
@@ -925,7 +1173,7 @@ private:
                         if( m_presented && m_dialog && m_dialog->IsShown() )
                         {
                             EMBED::ApplyGeometry( this );
-                            EMBED::Fit( m_dialog, this, true );
+                            fitDialog( true );
                         }
                     } );
         }
@@ -951,6 +1199,11 @@ private:
     wxTimer             m_timer;
     wxTimer             m_afterTimer;  ///< what follows the dialog
     wxTimer             m_guardTimer;  ///< that a dialog in the dock can always be answered
+    wxScrollBar*        m_scrollBar;   ///< for a dialog higher than the dock
+    int                 m_scrollOffset; ///< how far the dialog is scrolled up, in pixels
+    int                 m_scrollRange; ///< what the scroll bar was last set to
+    int                 m_scrollThumb;
+    wxRect              m_lastArea;    ///< how the dialog was last fitted (for the log)
 };
 
 

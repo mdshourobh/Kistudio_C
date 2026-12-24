@@ -961,7 +961,8 @@ bool EMBED::IsAttached( wxTopLevelWindow* aFrame, wxWindow* aContainer )
 }
 
 
-bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition )
+bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnouncePosition,
+                 const wxRect* aArea )
 {
     Display* display = xDisplay();
     Window   frameWindow = xWindowOf( aFrame );
@@ -993,14 +994,22 @@ bool EMBED::Fit( wxTopLevelWindow* aFrame, wxWindow* aContainer, bool aAnnounceP
         && XGetGeometry( display, frameWindow, &root, &x, &y, &width, &height, &border, &depth )
         && containerWidth > 1 && containerHeight > 1 )
     {
-        // All of the container, or the part of it the workspace gives this frame.
+        // All of the container, the part of it the workspace gives this frame, or the
+        // rectangle asked for (which may reach past the container).
         int          targetX = 0;
         int          targetY = 0;
         unsigned int targetWidth = containerWidth;
         unsigned int targetHeight = containerHeight;
-        const wxRect area = DocumentArea( aFrame, aContainer );
+        const wxRect area = aArea ? *aArea : DocumentArea( aFrame, aContainer );
 
-        if( !area.IsEmpty() && area.width > 1 && area.height > 1 )
+        if( aArea && area.width > 1 && area.height > 1 )
+        {
+            targetX = area.x;
+            targetY = area.y;
+            targetWidth = (unsigned int) area.width;
+            targetHeight = (unsigned int) area.height;
+        }
+        else if( !area.IsEmpty() && area.width > 1 && area.height > 1 )
         {
             targetX = std::max( 0, area.x );
             targetY = std::max( 0, area.y );
